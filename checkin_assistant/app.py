@@ -37,6 +37,13 @@ def run(argv: list[str] | None = None) -> int:
 
     if "--selftest-web" in argv or "--selftest-offline" in argv:
         return _selftest_web(app, settings, offline="--selftest-offline" in argv)
+    if "--selftest-update" in argv:
+        code = _selftest_update(settings, apply="--apply" in argv)
+        try:
+            lock.unlock()
+        except Exception:
+            pass
+        return code
 
     from .main_window import MainWindow
 
@@ -90,3 +97,52 @@ def _selftest_web(app: QApplication, settings, offline: bool = False) -> int:
     QTimer.singleShot(300, lambda: BrowserTaskManager.instance().submit(task))
     QTimer.singleShot(70_000, lambda: app.exit(3))
     return app.exec()
+
+
+def _selftest_update(settings, apply: bool = False) -> int:
+    """发布包自检：--selftest-update [--apply]。
+
+    查询更新源（可用环境变量 CHECKIN_UPDATE_FEED 指向本地假源），有新版本时下载安装包；
+    带 --apply 时拉起「静默覆盖安装并重启」。结果写入 data/selftest_update.log，
+    退出码 0 成功 / 2 失败。
+    """
+    import os
+
+    from . import APP_VERSION
+    from .updater import (
+        apply_update_and_restart, download_update_asset, fetch_latest_release, is_newer,
+    )
+
+    log_path = settings.data_dir / "selftest_update.log"
+    lines: list[str] = []
+
+    def write(final: str) -> None:
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text("\n".join(lines + [final]) + "\n", encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001
+            print("write log failed:", exc)
+
+    try:
+        info = fetch_latest_release()
+        lines.append(f"current={APP_VERSION}")
+        lines.append(
+            f"latest={info.get('version')} tag={info.get('tag')} "
+            f"asset={info.get('asset_name')} size={info.get('asset_size')}"
+        )
+        if not is_newer(str(info.get("version") or ""), APP_VERSION):
+            write("result=up-to-date")
+            return 0
+        path = download_update_asset(info)
+        lines.append(f"downloaded={path} bytes={os.path.getsize(path)}")
+        if apply:
+            ok, msg = apply_update_and_restart(path)
+            lines.append(f"apply_ok={ok} msg={msg}")
+            write("result=apply-started" if ok else "result=apply-failed")
+            return 0 if ok else 2
+        write("result=downloaded")
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        lines.append(f"error={exc}")
+        write("result=failed")
+        return 2

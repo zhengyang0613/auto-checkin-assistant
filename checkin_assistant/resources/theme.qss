@@ -35,6 +35,15 @@ QListWidget#navList::item:selected:hover { background: #1D4ED8; color: #FFFFFF; 
 QFrame#sideDivider { background: #EDF1F7; border: none; max-height: 1px; }
 QLabel#sideNote { color: #9AA3B2; font-size: 14px; }
 QLabel#sideCredit { color: #9AA3B2; font-size: 12px; }
+QPushButton#versionChip {
+    text-align: left; background: transparent; border: 1px solid transparent;
+    color: #9AA3B2; font-size: 12px; padding: 4px 6px; border-radius: 8px;
+}
+QPushButton#versionChip:hover { background: #F3F6FB; color: #2563EB; }
+QPushButton#versionChip[update="true"] {
+    background: #FFF4D6; border: 1px solid #F6D58E; color: #B45309; font-weight: 600;
+}
+QPushButton#versionChip[update="true"]:hover { background: #FFEBB8; border-color: #EFC470; }
 
 /* ---------- 滚动区域 ---------- */
 QScrollArea { background: transparent; border: none; }

@@ -8,7 +8,7 @@ from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
-    QMenu, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
+    QMenu, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
 from . import APP_DISPLAY_NAME, APP_VERSION, runtime
@@ -25,6 +25,7 @@ from .plugins.workbuddy import WorkBuddyPage
 from .scheduler import Scheduler
 from .sites import SITES, site_name
 from .theme import make_app_icon
+from .updater import UpdateDialog, UpdateManager
 from .widgets import make_button
 
 
@@ -41,10 +42,16 @@ class MainWindow(QMainWindow):
         self._page_by_key: dict[str, QWidget] = {}
         self._all_signing = False
         self._quitting = False
+        self._update_prompted = False
+        self.update_dialog: UpdateDialog | None = None
 
         self._build_pages()
         self._build_ui()
         self._build_tray()
+
+        self.update_manager = UpdateManager(self)
+        self.update_manager.state_changed.connect(self._on_update_state)
+        self._refresh_version_chip()
 
         for page in self.pages:
             page.loginExpired.connect(self._on_login_expired)
@@ -146,9 +153,12 @@ class MainWindow(QMainWindow):
         note = QLabel("每日定时 ｜ 后台托盘")
         note.setObjectName("sideNote")
         side.addWidget(note)
-        credit = QLabel(f"自动签到助手 V{APP_VERSION}")
-        credit.setObjectName("sideCredit")
-        side.addWidget(credit)
+        self.version_chip = QPushButton("")
+        self.version_chip.setObjectName("versionChip")
+        self.version_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.version_chip.setToolTip("点击检查版本更新")
+        self.version_chip.clicked.connect(self.open_update_dialog)
+        side.addWidget(self.version_chip)
 
         root.addWidget(sidebar)
         root.addWidget(self.stack, 1)
@@ -252,6 +262,62 @@ class MainWindow(QMainWindow):
     def _startup_checks(self) -> None:
         if self.settings.get_bool("auto_sign_on_start"):
             QTimer.singleShot(1200, self._auto_sign_on_start)
+        if self.settings.get_bool("check_update_on_start"):
+            QTimer.singleShot(600, self.update_manager.check)
+
+    # ------------------------------------------------------------------ 版本更新
+    def _refresh_version_chip(self) -> None:
+        m = self.update_manager
+        chip = getattr(self, "version_chip", None)
+        if chip is None:
+            return
+        if m.available():
+            latest = m.latest_version()
+            chip.setText(f"V{APP_VERSION}  •  发现新版本 V{latest}")
+            chip.setProperty("update", "true")
+            chip.setToolTip(f"发现新版本 V{latest}，点击查看并立即更新")
+        else:
+            chip.setText(f"自动签到助手 V{APP_VERSION}")
+            chip.setProperty("update", "false")
+            tip = "点击检查版本更新"
+            if m.error:
+                tip = f"检查更新失败：{m.error}（点击重试）"
+            elif m.checked and m.info:
+                tip = f"当前已是最新版本 V{APP_VERSION}（点击重新检查）"
+            chip.setToolTip(tip)
+        chip.style().unpolish(chip)
+        chip.style().polish(chip)
+
+    def _on_update_state(self) -> None:
+        m = self.update_manager
+        self._refresh_version_chip()
+        if hasattr(self, "settings_page"):
+            try:
+                self.settings_page.refresh_update_status(m)
+            except Exception:
+                pass
+        if self.update_dialog is not None:
+            self.update_dialog.refresh()
+        if (
+            m.available()
+            and not m.checking
+            and not m.downloading
+            and not self._update_prompted
+            and not self._quitting
+        ):
+            self._update_prompted = True
+            if self.isVisible():
+                self.open_update_dialog()
+            else:
+                self._notify(
+                    "发现新版本",
+                    f"最新版本 V{m.latest_version()}，打开主界面点击左下角版本号即可更新",
+                )
+
+    def open_update_dialog(self) -> None:
+        if self.update_dialog is None:
+            self.update_dialog = UpdateDialog(self.update_manager, self)
+        self.update_dialog.show_and_check()
 
     def _auto_sign_on_start(self) -> None:
         started = False

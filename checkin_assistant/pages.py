@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSpinBox, QTimeEdit, QVBoxLayout, QWidget,
 )
 
-from . import autostart, runtime
+from . import APP_VERSION, autostart, runtime
 from .sites import NAV_ORDER, SITES, site_name
 from .store import DEFAULTS, Settings
 from .widgets import make_button, make_card, make_label, make_page_header, make_section_card
@@ -115,6 +115,32 @@ class SettingsTab(QWidget):
             "hint",
         ))
         root.addWidget(card2)
+
+        # ---- 版本与更新 ------------------------------------------------------
+        card_upd, lay_upd = make_card()
+        lay_upd.addWidget(make_section_card("版本与更新", "自动检测 GitHub 最新版本，一键下载并原地覆盖安装，无需重新下载安装包"))
+        upd_row = QHBoxLayout()
+        upd_row.setSpacing(10)
+        self.update_current_label = QLabel(f"当前版本：V{APP_VERSION}")
+        self.update_current_label.setStyleSheet("font-weight:600;color:#1F2937;")
+        self.update_state_label = QLabel("尚未检查更新")
+        self.update_state_label.setObjectName("statusText")
+        self.btn_check_update = make_button("检查更新")
+        self.btn_check_update.clicked.connect(self._open_update_dialog)
+        upd_row.addWidget(self.update_current_label)
+        upd_row.addWidget(self.update_state_label, 1)
+        upd_row.addWidget(self.btn_check_update)
+        lay_upd.addLayout(upd_row)
+        chk_upd = QCheckBox("启动时自动检查版本更新（发现新版本时弹出更新提示）")
+        chk_upd.toggled.connect(lambda checked, k="check_update_on_start": self._on_toggle(k, checked))
+        self.checkboxes["check_update_on_start"] = chk_upd
+        lay_upd.addWidget(chk_upd)
+        lay_upd.addWidget(make_label(
+            "点击左下角版本号或上方「检查更新」可随时检查：发现新版本后点「立即更新」，程序会下载安装包、"
+            "自动退出并静默覆盖安装到原目录，随后重新启动，账号与配置全部保留。",
+            "hint",
+        ))
+        root.addWidget(card_upd)
 
         # ---- 每日定时 --------------------------------------------------------
         card3, lay3 = make_card()
@@ -245,6 +271,45 @@ class SettingsTab(QWidget):
 
     def _set_message(self, text: str) -> None:
         self.message.setText(text)
+
+    # ------------------------------------------------------------------ 版本更新
+    def _open_update_dialog(self) -> None:
+        mw = getattr(self, "main_window", None)
+        if mw is not None and hasattr(mw, "open_update_dialog"):
+            mw.open_update_dialog()
+
+    def refresh_update_status(self, manager) -> None:
+        """由主窗口在更新状态变化时调用，同步设置页的版本状态文字."""
+        label = getattr(self, "update_state_label", None)
+        if label is None:
+            return
+        try:
+            if manager.checking:
+                label.setText("正在检查更新...")
+                label.setStyleSheet("")
+            elif manager.downloading:
+                total = manager.total_bytes or 1
+                pct = int(manager.done_bytes * 100 / total)
+                label.setText(f"正在下载新版本 {pct}% ...")
+                label.setStyleSheet("color:#2563EB;")
+            elif manager.available():
+                latest = manager.latest_version()
+                if manager.installer:
+                    label.setText(f"新版本 V{latest} 安装包已下载，点击「检查更新」立即安装")
+                else:
+                    label.setText(f"发现新版本 V{latest}（当前 V{APP_VERSION}）")
+                label.setStyleSheet("color:#D97706;font-weight:600;")
+            elif manager.error:
+                label.setText(f"检查更新失败：{manager.error}")
+                label.setStyleSheet("color:#DC2626;")
+            elif manager.checked:
+                label.setText(f"已是最新版本（V{manager.latest_version() or APP_VERSION}）")
+                label.setStyleSheet("color:#16A34A;")
+            else:
+                label.setText("尚未检查更新")
+                label.setStyleSheet("")
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ 数据目录
     def _change_data_dir(self) -> None:

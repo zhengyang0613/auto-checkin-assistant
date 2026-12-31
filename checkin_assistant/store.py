@@ -127,12 +127,13 @@ DEFAULTS: dict[str, Any] = {
     "request_timeout": "20",
     "auto_sign_on_start": "0",
     "auto_retry": "1",
+    "check_update_on_start": "1",
     "theme": "light",
 }
 
 BOOL_KEYS = {
     "auto_start", "minimize_to_tray", "close_to_tray", "auto_query_on_open",
-    "tray_login_alert", "auto_sign_on_start", "auto_retry",
+    "tray_login_alert", "auto_sign_on_start", "auto_retry", "check_update_on_start",
 }
 
 

@@ -63,6 +63,8 @@ jobs:
             - 默认安装到 `D:\CheckinAssistant`（没有 D 盘的电脑回落到系统程序目录），不占用 C 盘
             - 安装向导可勾选「创建桌面快捷方式」（默认勾选），开始菜单带卸载入口
             - 安装包内置 Python、PySide6、QtWebEngine 全部依赖，目标电脑无需安装 Python
+            - **v1.3.2 起支持应用内一键更新**：装好这一版后，以后启动会自动检测新版本，点「立即更新」即可原地覆盖升级，无需再手动下载
+            - **v1.3.2 起支持应用内一键更新**：装好这一版后，以后启动会自动检测新版本，点「立即更新」即可原地覆盖升级，无需再手动下载
 
             使用说明与源码结构见 [README](https://github.com/zhengyang0613/auto-checkin-assistant/blob/main/README.md)
           files: release/CheckinAssistant-*-Windows-x64-Setup.exe

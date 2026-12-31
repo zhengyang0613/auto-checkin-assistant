@@ -3,18 +3,28 @@
 > 原程序：`自动签到助手V1.2.exe`（Qt 6 + WebView2 单文件桌面程序，内部名 CheckinAssistant 1.2.0）的源码级复刻。
 > 本仓库用 **Python + PySide6（Qt 6）+ QtWebEngine** 重写宿主，**原版 5 段核心 JS 模板、QSS 样式表、界面文案原样保留**，功能与界面尽量做到 1:1。
 
-![status](https://img.shields.io/badge/version-1.3.1-2563EB) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows-lightgrey)
+![status](https://img.shields.io/badge/version-1.3.2-2563EB) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 
 ![主界面](docs/screenshot-main.png)
 
 ## 📥 下载安装（Windows 一键安装包）
 
-**➡️ [点这里下载最新版安装包 CheckinAssistant-V1.3.1-Windows-x64-Setup.exe](https://github.com/zhengyang0613/auto-checkin-assistant/releases/latest)**（打开 Releases 页面，在 Assets 里点一下即可下载）
+**➡️ [点这里下载最新版安装包 CheckinAssistant-V1.3.2-Windows-x64-Setup.exe](https://github.com/zhengyang0613/auto-checkin-assistant/releases/latest)**（打开 Releases 页面，在 Assets 里点一下即可下载）
 
 - 默认安装到 `D://CheckinAssistant`（没有 D 盘的电脑回落到系统程序目录），不占用 C 盘
 - 安装向导里可勾选「创建桌面快捷方式」（默认已勾选），装完即可双击使用
 - 安装包内置 Python、PySide6、QtWebEngine 全部依赖，目标电脑**不需要安装 Python**
 - 开始菜单带「卸载 自动签到助手」，可干净卸载
+
+### 🔄 应用内一键更新（v1.3.2 起）
+
+安装 v1.3.2 之后，**以后有新版本不用再手动下载安装包**：
+
+- 程序启动时自动检查 GitHub 最新 Release（可在「设置 → 版本与更新」关闭）
+- 发现新版本：左下角版本号变成黄色「V1.3.2 • 发现新版本 V1.3.3」，并自动弹出更新面板
+- 更新面板显示「当前版本 / 最新版本 / 有新版本可用！」，点 **「立即更新」** 即可：下载安装包（约 108 MB，落盘到 `data/updates/`）→ 校验大小与 SHA256 → 程序自动退出 → 静默覆盖安装到原目录 → 自动重启新版本，**账号、配置、签到记录、浏览器登录态全部保留**
+- 「查看更新日志」直接打开对应 Release 页面；「刷新」可随时重新检查
+- 安装版支持原地覆盖更新；源码运行（`python main.py`）模式下按钮会变成「打开发布页下载」
 
 ---
 
@@ -44,6 +54,7 @@
 - 全局「一键签到已登录账号」（逐站点串行执行）
 - 设置页：常规开关自动保存、请求超时 5～60 秒、数据目录迁移、配置备份 / 恢复、恢复默认
 - 单实例互斥锁（`CheckinAssistant.lock`）、`webview-debug.log` 调试日志
+- **版本检测与在线更新**：启动自动检查 GitHub Release；侧边栏版本号 / 设置页「检查更新」手动检查；发现新版本可一键下载、静默覆盖安装并自动重启
 
 ---
 
@@ -104,6 +115,7 @@ auto-checkin-assistant-v1.2/
 │  ├─ web.py                      QtWebEngine 封装：Profile、Cookie 采集、登录窗口、后台 JS 任务队列
 │  ├─ widgets.py                  卡片 / 按钮 / 小节标题等组件
 │  ├─ pages.py                    SettingsTab（设置页）、GuidePage（使用说明）
+│  ├─ updater.py                  版本检测 / 下载安装包 / 静默覆盖安装并重启 / 更新面板 UpdateDialog
 │  ├─ autostart.py                HKCU Run 开机自启
 │  ├─ js_templates.py             JS 模板读取与 __MODE__ 等占位符替换
 │  ├─ plugins/
@@ -190,6 +202,8 @@ data/
 - `tests/test_store.py`：DPAPI 加解密、Settings 持久化、AccountStore、数据目录迁移、CookieVault
 - `tests/test_tieba_api.py`：贴吧 query / sign / 校验（mock requests，不触网）
 - `tests/test_js_templates.py`：模板完整性、占位符替换、`node --check` 语法检查（无 node 时自动跳过）
+- `tests/test_updater.py`：版本号比较、Release JSON 解析、更新批处理脚本内容、模拟更新源请求
+- `tests/test_web_block.py`：第三方挂件域名拦截白名单/黑名单
 
 ---
 
@@ -198,6 +212,7 @@ data/
 - `build.bat`：PyInstaller `--onedir --windowed` 打包 + `scripts/trim_dist.py` 裁剪未使用资源（调试版 WebEngine 资源、多余语言包等，约省 150 MB），产物在 `dist\CheckinAssistant\CheckinAssistant.exe`
 - `build_installer.bat`：在 `build.bat` 基础上调用 Inno Setup 7 的 `ISCC.exe` 编译 `installer.iss`，生成单文件安装包 `release\CheckinAssistant-V1.2-Windows-x64-Setup.exe`（默认装到 D 盘、可选桌面快捷方式、带卸载程序）。本机 Inno Setup 可放 `D://toolcache//InnoSetup` 或设置环境变量 `ISCC`
 - 发布包自检：`CheckinAssistant.exe --selftest-web` 会在后台加载 workbuddy.cn 执行原版 JS 模板，结果写入 `data\selftest.log`，用于验证打包后的 QtWebEngine 资源完整
+- 更新链路自检：`CheckinAssistant.exe --selftest-update --apply` 会查询更新源（可用环境变量 `CHECKIN_UPDATE_FEED` 指向本地模拟源）、下载安装包并拉起静默覆盖安装，结果写入 `data\selftest_update.log`
 
 ---
 
