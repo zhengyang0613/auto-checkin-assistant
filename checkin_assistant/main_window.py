@@ -162,6 +162,7 @@ class MainWindow(QMainWindow):
         page = self.stack.widget(row)
         if page is None:
             return
+        self.stack.setCurrentIndex(row)
         key = self.nav.item(row).data(Qt.ItemDataRole.UserRole)
         try:
             self.settings.set_state("last_open_site", str(key))

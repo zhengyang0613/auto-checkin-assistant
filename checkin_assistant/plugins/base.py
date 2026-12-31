@@ -13,7 +13,7 @@ class SitePage(QWidget):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.site_id = ""
+        # 注意：site_id 由子类以类属性声明，这里不要覆盖
         self._busy = False
 
     # -- 供主窗口 / 调度器调用 ------------------------------------------------

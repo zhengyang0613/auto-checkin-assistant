@@ -45,9 +45,10 @@ class Scheduler(QObject):
             try:
                 enabled, when = self._settings.schedule(site)
                 if enabled and when == hm and self._settings.last_run(site) != date_text and self._has_logged_in(site):
+                    if page.is_busy():
+                        continue
                     self._settings.set_last_run(site, date_text)
-                    if not page.is_busy():
-                        page.run_command(page.auto_command())
+                    page.run_command(page.auto_command())
             except Exception:
                 pass
             # 2) 失败重试

@@ -5,6 +5,8 @@
 
 ![status](https://img.shields.io/badge/version-1.2.0-2563EB) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 
+![主界面](docs/screenshot-main.png)
+
 ---
 
 ## 一、功能一览
@@ -40,19 +42,24 @@
 ### 方式 A：一键脚本（推荐）
 
 1. 安装 **Python 3.10+（64 位）**，安装时勾选 `Add Python to PATH`
-2. 双击 `install.bat`（创建 `.venv` 并安装依赖）
+2. 双击 `install.bat`（创建 `.venv` 并安装依赖；已默认使用清华 PyPI 镜像，国内下载更快）
 3. 双击 `run.bat` 启动
+
+> 依赖约 270 MB（PySide6 6.12 起把 QtWebEngine 拆成独立 wheel）。直连 PyPI 很慢时请务必使用镜像：
+> `.venv\Scripts\python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt`
 
 ### 方式 B：命令行
 
 ```bat
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
 .venv\Scripts\python.exe main.py
 ```
 
 > 依赖：`PySide6>=6.6`（含 QtWebEngine）、`requests>=2.31`。首次运行 WebView 引擎需要数秒初始化。
 > 程序为便携模式：账号、配置、浏览器 Profile 全部写在项目目录的 `data/` 下（可在「设置 → 数据保存位置」迁移到其它磁盘）。
+> 启动参数与原版一致：`--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --no-sandbox`；
+> 若系统通过 `HTTP_PROXY/HTTPS_PROXY` 环境变量配置了代理，程序会自动把代理传给内置 Chromium。
 
 ### 使用流程
 
@@ -99,7 +106,10 @@ auto-checkin-assistant-v1.2/
 │     ├─ js/                      原版 5 段模板 + 3 段重建模板
 │     └─ icons/ arrow-up / arrow-down / check
 ├─ tests/                         unittest：存储/DPAPI、贴吧核心、JS 语法
-└─ docs/逆向还原说明.txt           逆向报告（类清单、配置键、API 端点）
+└─ docs/
+   ├─ 逆向还原说明.txt             逆向报告（类清单、配置键、API 端点）
+   ├─ screenshot-main.png          主界面截图
+   └─ screenshot-settings.png      设置页截图
 ```
 
 ---

@@ -58,7 +58,7 @@ class WorkBuddyPage(MultiAccountPage):
     add_label = "添加账号"
     add_hint = (
         "在打开的网页里登录要添加的 WorkBuddy 账号（微信扫码 / 手机验证码），登录成功后自动保存到账号列表，"
-        "想加几个就重复几次。按住账号行上下可调整显示顺序。"
+        "想加几个就重复几次。每个账号独立保存登录态，切换账号运行时不会互相影响。"
     )
     columns = [
         ("name", "账号"),

@@ -15,7 +15,7 @@ if errorlevel 1 (
 )
 echo Installing dependencies: PySide6, requests ...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
-".venv\Scripts\python.exe" -m pip install -r requirements.txt
+".venv\Scripts\python.exe" -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
 if errorlevel 1 (
   echo [ERROR] Failed to install dependencies. Check your network and retry.
   pause
