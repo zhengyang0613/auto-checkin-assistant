@@ -1,0 +1,69 @@
+name: Build Windows installer release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple PySide6 requests pyinstaller
+
+      - name: Build with PyInstaller
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --name CheckinAssistant --icon "assets\app.ico" --add-data "checkin_assistant\resources;checkin_assistant\resources" main.py
+
+      - name: Trim unused resources
+        run: python scripts/trim_dist.py
+
+      - name: Offline self-test (QtWebEngine inside packaged exe)
+        run: |
+          $p = Start-Process -FilePath "dist\CheckinAssistant\CheckinAssistant.exe" -ArgumentList "--selftest-offline" -Wait -PassThru
+          Write-Output "selftest exit=$($p.ExitCode)"
+          if (Test-Path "dist\CheckinAssistant\data\selftest.log") { Get-Content "dist\CheckinAssistant\data\selftest.log" }
+          if ($p.ExitCode -ne 0) { throw "selftest failed" }
+          Remove-Item -Recurse -Force "dist\CheckinAssistant\data" -ErrorAction SilentlyContinue
+
+      - name: Install Inno Setup 7
+        run: |
+          $url = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\innosetup.exe"
+          Start-Process -FilePath "$env:RUNNER_TEMP\innosetup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-","/DIR=C:\InnoSetup" -Wait
+          if (-not (Test-Path "C:\InnoSetup\ISCC.exe")) { throw "ISCC not found" }
+
+      - name: Build installer
+        run: |
+          & "C:\InnoSetup\ISCC.exe" installer.iss
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "自动签到助手 V1.2 复刻版（Windows x64 安装包）"
+          body: |
+            ## 自动签到助手 V1.2 复刻版 — Windows 安装包
+
+            - 下载 `CheckinAssistant-V1.2-Windows-x64-Setup.exe`，双击安装即可使用
+            - 默认安装到 `D:\CheckinAssistant`（没有 D 盘的电脑回落到系统程序目录），不占用 C 盘
+            - 安装向导可勾选「创建桌面快捷方式」（默认勾选），开始菜单带卸载入口
+            - 安装包内置 Python、PySide6、QtWebEngine 全部依赖，目标电脑无需安装 Python
+
+            使用说明与源码结构见 [README](https://github.com/zhengyang0613/auto-checkin-assistant/blob/main/README.md)
+          files: release/CheckinAssistant-V1.2-Windows-x64-Setup.exe
+          fail_on_unmatched_files: true

@@ -7,6 +7,15 @@
 
 ![主界面](docs/screenshot-main.png)
 
+## 📥 下载安装（Windows 一键安装包）
+
+**➡️ [点这里下载最新版安装包 CheckinAssistant-V1.2-Windows-x64-Setup.exe](https://github.com/zhengyang0613/auto-checkin-assistant/releases/latest)**（打开 Releases 页面，在 Assets 里点一下即可下载）
+
+- 默认安装到 `D://CheckinAssistant`（没有 D 盘的电脑回落到系统程序目录），不占用 C 盘
+- 安装向导里可勾选「创建桌面快捷方式」（默认已勾选），装完即可双击使用
+- 安装包内置 Python、PySide6、QtWebEngine 全部依赖，目标电脑**不需要安装 Python**
+- 开始菜单带「卸载 自动签到助手」，可干净卸载
+
 ---
 
 ## 一、功能一览
@@ -37,7 +46,9 @@
 
 ---
 
-## 二、快速开始
+## 二、源码运行（开发 / 二次开发）
+
+> 只想直接使用请下载上面的安装包；以下是源码运行方式。
 
 ### 方式 A：一键脚本（推荐）
 
@@ -75,7 +86,11 @@ python -m venv .venv
 ```
 auto-checkin-assistant-v1.2/
 ├─ main.py                        入口（设置 QtWebEngine Chromium flags）
-├─ install.bat / run.bat / build.bat
+├─ install.bat / run.bat                源码运行脚本
+├─ build.bat / build_installer.bat      PyInstaller 打包 / 生成 Inno 安装包
+├─ installer.iss                        Inno Setup 安装包脚本
+├─ assets/app.ico                       程序图标
+├─ scripts/trim_dist.py                 裁剪打包产物中未使用的资源
 ├─ requirements.txt
 ├─ checkin_assistant/
 │  ├─ app.py                      单实例锁、主题、主窗口启动
@@ -175,9 +190,11 @@ data/
 
 ---
 
-## 七、打包为 exe
+## 七、打包为 exe / 安装包
 
-双击 `build.bat`（内部用 PyInstaller `--onedir --windowed`，资源目录一并打包）。产物在 `dist\CheckinAssistant\`。
+- `build.bat`：PyInstaller `--onedir --windowed` 打包 + `scripts/trim_dist.py` 裁剪未使用资源（调试版 WebEngine 资源、多余语言包等，约省 150 MB），产物在 `dist\CheckinAssistant\CheckinAssistant.exe`
+- `build_installer.bat`：在 `build.bat` 基础上调用 Inno Setup 7 的 `ISCC.exe` 编译 `installer.iss`，生成单文件安装包 `release\CheckinAssistant-V1.2-Windows-x64-Setup.exe`（默认装到 D 盘、可选桌面快捷方式、带卸载程序）。本机 Inno Setup 可放 `D://toolcache//InnoSetup` 或设置环境变量 `ISCC`
+- 发布包自检：`CheckinAssistant.exe --selftest-web` 会在后台加载 workbuddy.cn 执行原版 JS 模板，结果写入 `data\selftest.log`，用于验证打包后的 QtWebEngine 资源完整
 
 ---
 

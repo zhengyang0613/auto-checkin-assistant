@@ -35,6 +35,9 @@ def run(argv: list[str] | None = None) -> int:
     runtime.init(settings)
     apply_theme(app)
 
+    if "--selftest-web" in argv or "--selftest-offline" in argv:
+        return _selftest_web(app, settings, offline="--selftest-offline" in argv)
+
     from .main_window import MainWindow
 
     window = MainWindow(settings)
@@ -49,3 +52,41 @@ def run(argv: list[str] | None = None) -> int:
     except Exception:
         pass
     return code
+
+
+def _selftest_web(app: QApplication, settings, offline: bool = False) -> int:
+    """发布包自检：结果写入 data/selftest.log，进程以 0（成功）/2（失败）/3（超时）退出。
+
+    --selftest-web      加载 https://www.workbuddy.cn 并执行 01 号原版 JS 模板（验证完整链路，需联网）
+    --selftest-offline  加载本地 data: 页面并执行一段 JS（仅验证打包后的 QtWebEngine 引擎可用，不联网）
+    """
+    from PySide6.QtCore import QTimer
+
+    from .js_templates import render
+    from .web import BrowserTask, BrowserTaskManager
+
+    log_path = settings.data_dir / "selftest.log"
+
+    def write(text: str) -> None:
+        try:
+            log_path.write_text(text, encoding="utf-8")
+        except Exception:
+            pass
+
+    def done(ok: bool, text: str) -> None:
+        write(f"ok={ok}\n{text}\n")
+        QTimer.singleShot(200, lambda: app.exit(0 if ok else 2))
+
+    if offline:
+        url = "data:text/html,<html><body><h1>selftest</h1></body></html>"
+        expr = (
+            "async function(){ return JSON.stringify({ok:true, href: location.href, "
+            "title: document.title || '', text: (document.body ? document.body.innerText : '')}); }"
+        )
+    else:
+        url = "https://www.workbuddy.cn/profile/growth-center"
+        expr = render("workbuddy_all.js", "login")
+    task = BrowserTask("workbuddy", "selftest", url, expr, done, timeout_ms=45000, title="selftest")
+    QTimer.singleShot(300, lambda: BrowserTaskManager.instance().submit(task))
+    QTimer.singleShot(70_000, lambda: app.exit(3))
+    return app.exec()

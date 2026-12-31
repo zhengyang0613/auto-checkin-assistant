@@ -19,3 +19,6 @@ dist/
 # 测试与工具缓存
 .pytest_cache/
 .mypy_cache/
+
+# 安装包产物
+release/
