@@ -2,4 +2,4 @@
 
 APP_NAME = "CheckinAssistant"
 APP_DISPLAY_NAME = "自动签到助手"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"

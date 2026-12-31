@@ -41,6 +41,7 @@ PROBE_TEMPLATES = {
     "wbtravel": "workbuddy_travel.js",
     "doubao": "doubao.js",
     "traecn": "traecn.js",
+    "v2free": "soxo.js",
 }
 
 # Cookie 判定站点
@@ -395,6 +396,9 @@ def _parse_probe(site: str, data: dict) -> tuple[bool, dict]:
                 "uid": acc.get("uid", ""), "name": acc.get("name", ""),
                 "phone": acc.get("phone", ""), "token": data.get("token", ""),
             }
+    elif site == "v2free":
+        if not data.get("authExpired") and (data.get("email") or data.get("name")):
+            return True, {"name": data.get("name") or data.get("email", ""), "email": data.get("email", "")}
     return False, {}
 
 

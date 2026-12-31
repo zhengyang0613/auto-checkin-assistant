@@ -63,13 +63,21 @@ SITES: dict[str, dict] = {
         "login_url": "https://jifen.2345.com/",
         "origin": "https://jifen.2345.com",
     },
+    "v2free": {
+        "name": "V2free 每日签到",
+        "title": "V2free 每日签到",
+        "subtitle": "每天自动签到领取 V2free 流量奖励",
+        "home": "https://w1.soxo.top/user",
+        "login_url": "https://w1.soxo.top/user",
+        "origin": "https://w1.soxo.top",
+    },
 }
 
 # 侧边导航顺序
-NAV_ORDER = ["workbuddy", "wbtravel", "doubao", "traecn", "tieba", "pojie52", "nav2345"]
+NAV_ORDER = ["workbuddy", "wbtravel", "doubao", "traecn", "tieba", "pojie52", "nav2345", "v2free"]
 
 # 仅单账号的站点（C++ 插件侧）
-SINGLE_ACCOUNT_SITES = ("wbtravel", "tieba", "pojie52", "nav2345")
+SINGLE_ACCOUNT_SITES = ("wbtravel", "tieba", "pojie52", "nav2345", "v2free")
 
 # 多账号站点
 MULTI_ACCOUNT_SITES = ("workbuddy", "doubao", "traecn")

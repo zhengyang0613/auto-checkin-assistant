@@ -16,7 +16,7 @@ from checkin_assistant import js_templates  # noqa: E402
 
 TEMPLATES = [
     "workbuddy_all.js", "workbuddy_legacy.js", "workbuddy_travel.js",
-    "doubao.js", "traecn.js", "traecn_checkin.js", "pojie52.js", "nav2345.js",
+    "doubao.js", "traecn.js", "traecn_checkin.js", "pojie52.js", "nav2345.js", "soxo.js",
 ]
 
 

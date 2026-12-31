@@ -20,6 +20,7 @@ from .plugins.pojie52 import Pojie52Page
 from .plugins.tieba import BaiduTiebaPage
 from .plugins.traecn import TraeCnPage
 from .plugins.travel import WorkBuddyTravelPage
+from .plugins.v2free import V2freePage
 from .plugins.workbuddy import WorkBuddyPage
 from .scheduler import Scheduler
 from .sites import SITES, site_name
@@ -68,9 +69,10 @@ class MainWindow(QMainWindow):
         self.tieba_page = BaiduTiebaPage(self)
         self.pojie_page = Pojie52Page(self)
         self.nav2345_page = Nav2345Page(self)
+        self.v2free_page = V2freePage(self)
         self.pages = [
             self.workbuddy_page, self.travel_page, self.doubao_page, self.traecn_page,
-            self.tieba_page, self.pojie_page, self.nav2345_page,
+            self.tieba_page, self.pojie_page, self.nav2345_page, self.v2free_page,
         ]
         self.settings_page = SettingsTab(self)
         self.settings_page.main_window = self
@@ -115,6 +117,7 @@ class MainWindow(QMainWindow):
             ("tieba", self.tieba_page),
             ("pojie52", self.pojie_page),
             ("nav2345", self.nav2345_page),
+            ("v2free", self.v2free_page),
         )]
         entries.append(("settings", "设置", self.settings_page))
         entries.append(("guide", "使用说明", self.guide_page))
