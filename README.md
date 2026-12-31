@@ -3,13 +3,13 @@
 > 原程序：`自动签到助手V1.2.exe`（Qt 6 + WebView2 单文件桌面程序，内部名 CheckinAssistant 1.2.0）的源码级复刻。
 > 本仓库用 **Python + PySide6（Qt 6）+ QtWebEngine** 重写宿主，**原版 5 段核心 JS 模板、QSS 样式表、界面文案原样保留**，功能与界面尽量做到 1:1。
 
-![status](https://img.shields.io/badge/version-1.3.0-2563EB) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows-lightgrey)
+![status](https://img.shields.io/badge/version-1.3.1-2563EB) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 
 ![主界面](docs/screenshot-main.png)
 
 ## 📥 下载安装（Windows 一键安装包）
 
-**➡️ [点这里下载最新版安装包 CheckinAssistant-V1.3.0-Windows-x64-Setup.exe](https://github.com/zhengyang0613/auto-checkin-assistant/releases/latest)**（打开 Releases 页面，在 Assets 里点一下即可下载）
+**➡️ [点这里下载最新版安装包 CheckinAssistant-V1.3.1-Windows-x64-Setup.exe](https://github.com/zhengyang0613/auto-checkin-assistant/releases/latest)**（打开 Releases 页面，在 Assets 里点一下即可下载）
 
 - 默认安装到 `D://CheckinAssistant`（没有 D 盘的电脑回落到系统程序目录），不占用 C 盘
 - 安装向导里可勾选「创建桌面快捷方式」（默认已勾选），装完即可双击使用
@@ -151,6 +151,7 @@ auto-checkin-assistant-v1.2/
 - **Trae CN 签到积分**（`traecn_checkin.js`）：原版在 C++ 中调用 `api.trae.cn/trae/api/v2/ug/checkin_credits/status|claim`，请求头按字符串表推断（`token` / `x-cloudide-token` / `req_source` / `deviceId`），若站点要求设备校验可能提示失败。
 - **百度贴吧**：按原版端点（`/dc/common/tbs`、`/mo/q/newmoindex`、`/sign/add`）用 `requests` 实现，支持网页登录抓 BDUSS 与手动输入 BDUSS。
 - **V2free 每日签到**（`soxo.js`）：新站点（v1.3.0 新增），按 SSPanel 面板行为实现：内嵌浏览器登录后，`POST /user/checkin` 签到（返回 `ret/msg/traffic`），通过 `/user` 页面文案解析「上次签到 / 剩余流量 / 已签到」。
+- **v1.3.1 修复**：V2free 页面里的 Google 翻译挂件、Cloudflare 统计、客服挂件（`css.v2ai.top`）在国内直连时会一直挂起，导致登录页空白并误报「页面加载中断」。现已在浏览器内核层拦截这些无关第三方域名（`web.py` 的 `ThirdPartyBlocker`），并增加「`loadFinished` 未按时到达时用 JS 探测 `document.readyState`」兜底、加载失败自动重试两次。
 
 **已知差异**
 

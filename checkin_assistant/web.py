@@ -18,7 +18,9 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkCookie
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+from PySide6.QtWebEngineCore import (
+    QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor,
+)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
@@ -34,6 +36,36 @@ from .sites import SITES, site_name
 # ---------------------------------------------------------------------------
 
 _PROFILES: dict[tuple[str, str], QWebEngineProfile] = {}
+_INTERCEPTORS: dict[tuple[str, str], "ThirdPartyBlocker"] = {}
+
+# 页面里会拖慢加载的第三方资源：国内网络直连时连接挂起，主文档的 load 事件迟迟不触发，
+# 表现为「页面一直在加载」或「页面加载中断」。这些只是翻译/统计/客服挂件，拦掉不影响
+# 页面 DOM、接口请求和登录态。
+_BLOCKED_HOSTS = (
+    "translate.google.com",
+    "translate.googleapis.com",
+    "translate.google.cn",
+    "gtranslate.net",
+    "static.cloudflareinsights.com",
+    "css.v2ai.top",  # V2free 右下角客服挂件
+)
+
+
+def is_blocked_host(host: str) -> bool:
+    host = (host or "").lower()
+    return any(host == b or host.endswith("." + b) for b in _BLOCKED_HOSTS)
+
+
+class ThirdPartyBlocker(QWebEngineUrlRequestInterceptor):
+    """拦截无关第三方资源，避免主页面 load 事件被拖住。"""
+
+    def interceptRequest(self, info) -> None:  # noqa: N802
+        try:
+            host = info.requestUrl().host()
+        except Exception:
+            return
+        if is_blocked_host(host):
+            info.block(True)
 
 # 探针模板（登录判定用各站点的 MODE=login）
 PROBE_TEMPLATES = {
@@ -74,6 +106,9 @@ def get_profile(site: str, acc_id: str | None) -> QWebEngineProfile:
     settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
     settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
     settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+    blocker = ThirdPartyBlocker(prof)
+    prof.setUrlRequestInterceptor(blocker)
+    _INTERCEPTORS[key] = blocker
     _PROFILES[key] = prof
     return prof
 
@@ -81,6 +116,7 @@ def get_profile(site: str, acc_id: str | None) -> QWebEngineProfile:
 def clear_profile(site: str, acc_id: str | None, delete_dir: bool = True) -> None:
     """退出账号：清空 Cookie/缓存，可选删除 Profile 目录。"""
     key = (site, acc_id or "_login")
+    _INTERCEPTORS.pop(key, None)
     prof = _PROFILES.pop(key, None)
     if prof is not None:
         try:
@@ -255,6 +291,7 @@ class BrowserTask:
         self.view: QWebEngineView | None = None
         self.js_task: JsTask | None = None
         self.load_timer: QTimer | None = None
+        self.ready_timer: QTimer | None = None
         self.finished = False
         self.started = False
 
@@ -308,19 +345,54 @@ class BrowserTaskManager(QObject):
         task.load_timer = timer
         timer.start()
 
+        ready_timer = QTimer(self)
+        ready_timer.setInterval(2500)
+        task.ready_timer = ready_timer
+
+        def begin() -> None:
+            if task.finished or task.started:
+                return
+            task.started = True
+            timer.stop()
+            ready_timer.stop()
+            QTimer.singleShot(900, lambda: self._run_js(task))
+
         def on_loaded(ok: bool) -> None:
             if task.finished:
                 return
-            timer.stop()
+            url = page.url().toString()
+            debug_log(f"Task: loadFinished ok={ok} url={url}")
+            if not ok and (not url or url == "about:blank"):
+                # 初始 about:blank 被正式跳转打断时会出现一次 ok=False，忽略
+                return
             if not ok:
                 self._fail(task, "页面加载失败，请检查网络后重试")
                 return
-            if task.started:
+            begin()
+
+        def on_state(raw) -> None:
+            if task.finished or task.started or not isinstance(raw, str):
                 return
-            task.started = True
-            QTimer.singleShot(900, lambda: self._run_js(task))
+            try:
+                state = json.loads(raw)
+            except Exception:
+                return
+            href = str(state.get("href") or "")
+            if href.startswith(("http://", "https://")) and state.get("ready") in ("interactive", "complete"):
+                debug_log(f"Task: page ready by probe url={href}")
+                begin()
+
+        def check_ready() -> None:
+            if task.finished or task.started:
+                ready_timer.stop()
+                return
+            page.runJavaScript(
+                "JSON.stringify({href:location.href,ready:document.readyState})", on_state
+            )
 
         page.loadFinished.connect(on_loaded)
+        ready_timer.timeout.connect(check_ready)
+        ready_timer.start()
         page.load(QUrl(task.url))
 
     def _run_js(self, task: BrowserTask) -> None:
@@ -340,6 +412,8 @@ class BrowserTaskManager(QObject):
         debug_log(f"Task: Finish ok={ok} text={text[:200]}")
         if task.load_timer is not None:
             task.load_timer.stop()
+        if task.ready_timer is not None:
+            task.ready_timer.stop()
         if task.js_task is not None:
             task.js_task.cancel()
         if task.view is not None:
@@ -372,6 +446,7 @@ _LOGIN_HINTS = {
     "tieba": "请在下方网页中登录百度账号（支持账号密码或扫码）。登录成功后程序会自动校验并保存登录状态。",
     "pojie52": "请在下方网页中登录吾爱破解账号（支持用户名密码、安全提问）。登录成功后程序会自动保存登录状态。",
     "nav2345": "请在下方网页中登录 2345 账号（支持手机号验证码、密码）。登录成功后程序会自动保存登录状态。",
+    "v2free": "请在上方页面登录 V2free 账号（邮箱 + 密码，可填两步验证码）。登录成功后程序会自动保存登录状态，下次启动无需重新登录。",
 }
 
 
@@ -413,6 +488,7 @@ class WebLoginDialog(QDialog):
         self._probing = False
         self._loaded = False
         self._accepted = False
+        self._retries = 0
         self._deadline = time.monotonic() + 600.0
 
         self.setWindowTitle(f"{site_name(site)} - 登录")
@@ -461,16 +537,76 @@ class WebLoginDialog(QDialog):
         self.poll_timer.timeout.connect(self._poll)
         self.poll_timer.start()
 
+        # 兜底：个别站点有资源挂起导致 loadFinished 迟迟不来，用 JS 探测文档状态
+        self._started_at = time.monotonic()
+        self._ready_timer = QTimer(self)
+        self._ready_timer.setInterval(3000)
+        self._ready_timer.timeout.connect(self._check_page_ready)
+        self._ready_timer.start()
+
     # -- 页面事件 -----------------------------------------------------------
     def _on_progress(self, value: int) -> None:
-        if not self._accepted and value < 100:
+        if not self._accepted and value < 100 and not self._loaded:
             self.status.setText("正在加载登录页面...")
 
     def _on_load_finished(self, ok: bool) -> None:
-        self._loaded = True
+        page = self.view.page()
+        url = page.url().toString() if page is not None else ""
+        debug_log(f"Dialog[{self.site}]: loadFinished ok={ok} url={url}")
         if self._accepted:
             return
-        self.status.setText("请在上方页面完成登录，登录成功后会自动继续" if ok else "页面加载中断，请检查网络后重试。")
+        if not ok and (not url or url == "about:blank"):
+            # 初始 about:blank 被正式导航打断时会收到一次 ok=False，忽略
+            return
+        if ok:
+            self._retries = 0
+            self._mark_loaded()
+            return
+        # 真正加载失败（非 about:blank）：自动重试两次，仍失败才提示网络错误
+        if getattr(self, "_retries", 0) < 2:
+            self._retries = getattr(self, "_retries", 0) + 1
+            self.status.setText("页面加载中断，正在重试...")
+            QTimer.singleShot(1500, self._reload)
+            return
+        self._loaded = True
+        self._ready_timer.stop()
+        self.status.setText("页面加载中断，请检查网络后重试。")
+
+    def _reload(self) -> None:
+        if self._accepted or self.view is None:
+            return
+        debug_log(f"Dialog[{self.site}]: reload {SITES[self.site]['login_url']}")
+        self.view.load(QUrl(SITES[self.site]["login_url"]))
+
+    def _mark_loaded(self) -> None:
+        self._loaded = True
+        self._ready_timer.stop()
+        if not self._accepted:
+            self.status.setText("请在上方页面完成登录，登录成功后会自动继续")
+
+    def _check_page_ready(self) -> None:
+        if self._accepted or self._loaded or self.view is None:
+            self._ready_timer.stop()
+            return
+        if time.monotonic() - self._started_at < 4.0:
+            return
+
+        def on_state(raw) -> None:
+            if self._accepted or self._loaded or not isinstance(raw, str):
+                return
+            try:
+                state = json.loads(raw)
+            except Exception:
+                return
+            href = str(state.get("href") or "")
+            ready = str(state.get("ready") or "")
+            if href.startswith(("http://", "https://")) and ready in ("interactive", "complete"):
+                debug_log(f"Dialog[{self.site}]: page ready by probe url={href} ready={ready}")
+                self._mark_loaded()
+
+        self.view.page().runJavaScript(
+            "JSON.stringify({href:location.href,ready:document.readyState})", on_state
+        )
 
     # -- 轮询 ---------------------------------------------------------------
     def _poll(self) -> None:
@@ -530,6 +666,7 @@ class WebLoginDialog(QDialog):
             return
         self._accepted = True
         self.poll_timer.stop()
+        self._ready_timer.stop()
         if getattr(self, "_probe_task", None) is not None:
             self._probe_task.cancel()
         info = dict(info)
@@ -548,4 +685,5 @@ class WebLoginDialog(QDialog):
 
     def reject(self) -> None:  # noqa: D401
         self.poll_timer.stop()
+        self._ready_timer.stop()
         super().reject()
