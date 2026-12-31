@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent
 from PySide6.QtWidgets import (
@@ -12,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import APP_DISPLAY_NAME, APP_VERSION, runtime
+from .home_page import HomePage
 from .pages import GuidePage, SettingsTab
 from .plugins.base import SitePage
 from .plugins.doubao import DoubaoPage
@@ -22,8 +21,10 @@ from .plugins.traecn import TraeCnPage
 from .plugins.travel import WorkBuddyTravelPage
 from .plugins.v2free import V2freePage
 from .plugins.workbuddy import WorkBuddyPage
+from .runlogs_page import RunLogsPage
 from .scheduler import Scheduler
-from .sites import SITES, site_name
+from .sites import SITES
+from .tasks_page import TasksPage
 from .theme import make_app_icon
 from .updater import UpdateDialog, UpdateManager
 from .widgets import make_button
@@ -40,7 +41,6 @@ class MainWindow(QMainWindow):
 
         self.pages: list[SitePage] = []
         self._page_by_key: dict[str, QWidget] = {}
-        self._all_signing = False
         self._quitting = False
         self._update_prompted = False
         self.update_dialog: UpdateDialog | None = None
@@ -51,24 +51,24 @@ class MainWindow(QMainWindow):
 
         self.update_manager = UpdateManager(self)
         self.update_manager.state_changed.connect(self._on_update_state)
+        self.home_page.bind_update_manager(self.update_manager)
         self._refresh_version_chip()
 
         for page in self.pages:
             page.loginExpired.connect(self._on_login_expired)
 
         self.scheduler = Scheduler(settings, lambda: self.pages, self)
+        self.scheduler.run_recorded.connect(self.runs_page.on_record)
+        self.scheduler.run_finished.connect(self._on_run_finished)
         self.scheduler.start()
-
-        self._retry_timer = QTimer(self)
-        self._retry_timer.setInterval(60_000)
-        self._retry_timer.timeout.connect(self._on_retry_tick)
-        self._retry_timer.start()
 
         self._select_start_page()
         QTimer.singleShot(2500, self._startup_checks)
 
     # ------------------------------------------------------------------ 页面
     def _build_pages(self) -> None:
+        self.home_page = HomePage(self)
+        self.home_page.main_window = self
         self.workbuddy_page = WorkBuddyPage(self)
         self.travel_page = WorkBuddyTravelPage(self)
         self.doubao_page = DoubaoPage(self)
@@ -81,6 +81,10 @@ class MainWindow(QMainWindow):
             self.workbuddy_page, self.travel_page, self.doubao_page, self.traecn_page,
             self.tieba_page, self.pojie_page, self.nav2345_page, self.v2free_page,
         ]
+        self.tasks_page = TasksPage(self)
+        self.tasks_page.main_window = self
+        self.runs_page = RunLogsPage(self)
+        self.runs_page.main_window = self
         self.settings_page = SettingsTab(self)
         self.settings_page.main_window = self
         self.guide_page = GuidePage(self.pages, self)
@@ -116,7 +120,8 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.stack.setObjectName("contentArea")
 
-        entries: list[tuple[str, str, QWidget]] = [(site, SITES[site]["name"], page) for site, page in (
+        entries: list[tuple[str, str, QWidget]] = [("home", "首页", self.home_page)]
+        entries += [(site, SITES[site]["name"], page) for site, page in (
             ("workbuddy", self.workbuddy_page),
             ("wbtravel", self.travel_page),
             ("doubao", self.doubao_page),
@@ -126,6 +131,8 @@ class MainWindow(QMainWindow):
             ("nav2345", self.nav2345_page),
             ("v2free", self.v2free_page),
         )]
+        entries.append(("tasks", "定时任务", self.tasks_page))
+        entries.append(("runs", "运行日志", self.runs_page))
         entries.append(("settings", "设置", self.settings_page))
         entries.append(("guide", "使用说明", self.guide_page))
 
@@ -150,23 +157,26 @@ class MainWindow(QMainWindow):
         divider.setFixedHeight(1)
         side.addWidget(divider)
 
-        note = QLabel("每日定时 ｜ 后台托盘")
+        note = QLabel("定时任务 ｜ 后台托盘")
         note.setObjectName("sideNote")
         side.addWidget(note)
         self.version_chip = QPushButton("")
         self.version_chip.setObjectName("versionChip")
         self.version_chip.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.version_chip.setToolTip("点击检查版本更新")
-        self.version_chip.clicked.connect(self.open_update_dialog)
+        self.version_chip.setToolTip("点击回到首页查看版本检测与更新")
+        self.version_chip.clicked.connect(self._on_version_chip_clicked)
         side.addWidget(self.version_chip)
 
         root.addWidget(sidebar)
         root.addWidget(self.stack, 1)
 
     def _select_start_page(self) -> None:
-        key = self.settings.get("start_page", "workbuddy") or "workbuddy"
+        key = self.settings.get("start_page", "home") or "home"
         if key not in self._page_by_key:
-            key = "workbuddy"
+            key = "home"
+        self.navigate_to(key)
+
+    def navigate_to(self, key: str) -> None:
         rows = [self.nav.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.nav.count())]
         if key in rows:
             self.nav.setCurrentRow(rows.index(key))
@@ -181,8 +191,12 @@ class MainWindow(QMainWindow):
             self.settings.set_state("last_open_site", str(key))
         except Exception:
             pass
-        if isinstance(page, SitePage):
-            page.on_shown()
+        on_shown = getattr(page, "on_shown", None)
+        if callable(on_shown):
+            try:
+                on_shown()
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------ 托盘
     def _build_tray(self) -> None:
@@ -240,7 +254,6 @@ class MainWindow(QMainWindow):
         self._quitting = True
         try:
             self.scheduler.stop()
-            self._retry_timer.stop()
         except Exception:
             pass
         if self.tray is not None:
@@ -251,13 +264,6 @@ class MainWindow(QMainWindow):
     def _page_has_logged_in(self, page: SitePage) -> bool:
         accounts = runtime.accounts().accounts(getattr(page, "site_id", ""))
         return any(a.get("logged_in") and not a.get("auth_expired") for a in accounts)
-
-    def _on_retry_tick(self) -> None:
-        for page in self.pages:
-            try:
-                page.retry_due()
-            except Exception:
-                pass
 
     def _startup_checks(self) -> None:
         if self.settings.get_bool("auto_sign_on_start"):
@@ -279,23 +285,24 @@ class MainWindow(QMainWindow):
         else:
             chip.setText(f"自动签到助手 V{APP_VERSION}")
             chip.setProperty("update", "false")
-            tip = "点击检查版本更新"
+            tip = "点击回到首页检查版本更新"
             if m.error:
-                tip = f"检查更新失败：{m.error}（点击重试）"
+                tip = f"检查更新失败：{m.error}（点击回首页重试）"
             elif m.checked and m.info:
-                tip = f"当前已是最新版本 V{APP_VERSION}（点击重新检查）"
+                tip = f"当前已是最新版本 V{APP_VERSION}（点击回首页重新检查）"
             chip.setToolTip(tip)
         chip.style().unpolish(chip)
         chip.style().polish(chip)
 
+    def _on_version_chip_clicked(self) -> None:
+        self.navigate_to("home")
+        m = self.update_manager
+        if not m.checking and not m.checked and not m.downloading:
+            m.check()
+
     def _on_update_state(self) -> None:
         m = self.update_manager
         self._refresh_version_chip()
-        if hasattr(self, "settings_page"):
-            try:
-                self.settings_page.refresh_update_status(m)
-            except Exception:
-                pass
         if self.update_dialog is not None:
             self.update_dialog.refresh()
         if (
@@ -311,7 +318,7 @@ class MainWindow(QMainWindow):
             else:
                 self._notify(
                     "发现新版本",
-                    f"最新版本 V{m.latest_version()}，打开主界面点击左下角版本号即可更新",
+                    f"最新版本 V{m.latest_version()}，打开主界面→首页即可一键更新",
                 )
 
     def open_update_dialog(self) -> None:
@@ -320,46 +327,38 @@ class MainWindow(QMainWindow):
         self.update_dialog.show_and_check()
 
     def _auto_sign_on_start(self) -> None:
-        started = False
-        for page in self.pages:
-            if self._page_has_logged_in(page) and not page.is_busy():
-                page.run_command(page.auto_command())
-                started = True
+        started, _msg = self.scheduler.run_quick_all(
+            trigger="startup", name="开机自动签到", command_mode="auto"
+        )
         if started:
             self._notify(APP_DISPLAY_NAME, "已开启开机自动签到：正在后台签到全部账号")
 
+    def _on_run_finished(self, _record: dict) -> None:
+        QTimer.singleShot(0, self._refresh_after_run)
+
+    def _refresh_after_run(self) -> None:
+        try:
+            self.home_page.refresh_overview()
+        except Exception:
+            pass
+        try:
+            self.tasks_page.refresh_table()
+        except Exception:
+            pass
+
     # ------------------------------------------------------------------ 一键签到
-    @staticmethod
-    def _failed_count(summary: str) -> int:
-        m = re.search(r"失败\s*(\d+)", summary or "")
-        return int(m.group(1)) if m else 0
-
     def on_all_sign_clicked(self) -> None:
-        if self._all_signing:
+        started, msg = self.scheduler.run_quick_all(trigger="manual")
+        if not started:
+            self._notify(APP_DISPLAY_NAME, msg)
             return
-        targets = [p for p in self.pages if self._page_has_logged_in(p) and not p.is_busy()]
-        if not targets:
-            self._notify(APP_DISPLAY_NAME, "当前没有已登录账号，请先完成账号登录")
-            return
-        self._all_signing = True
-        total = len(targets)
-        state = {"ok": 0, "fail": 0}
 
-        def step(index: int) -> None:
-            if index >= total:
-                self._all_signing = False
-                msg = f"已处理 {total} 个站点：成功 {state['ok']}，失败 {state['fail']}"
-                self._notify("一键签到完成", msg)
-                return
-            page = targets[index]
+        def done(record: dict) -> None:
+            try:
+                self.scheduler.run_finished.disconnect(done)
+            except Exception:
+                pass
+            title = "一键签到完成" if record.get("ok") else "一键签到完成（有失败）"
+            self._notify(title, str(record.get("summary") or ""))
 
-            def done(summary: str) -> None:
-                if self._failed_count(summary) > 0:
-                    state["fail"] += 1
-                else:
-                    state["ok"] += 1
-                QTimer.singleShot(0, lambda: step(index + 1))
-
-            page.run_command("sign", on_finished=done)
-
-        step(0)
+        self.scheduler.run_finished.connect(done)

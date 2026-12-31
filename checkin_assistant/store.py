@@ -118,7 +118,7 @@ def write_launch_pointer(data_dir: Path) -> None:
 
 DEFAULTS: dict[str, Any] = {
     "data_dir": "",
-    "start_page": "workbuddy",
+    "start_page": "home",
     "auto_start": "0",
     "minimize_to_tray": "0",
     "close_to_tray": "1",

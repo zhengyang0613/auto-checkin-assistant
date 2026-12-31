@@ -8,14 +8,14 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTime
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QMessageBox,
-    QScrollArea, QSpinBox, QTimeEdit, QVBoxLayout, QWidget,
+    QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from . import APP_VERSION, autostart, runtime
-from .sites import NAV_ORDER, SITES, site_name
+from . import autostart, runtime
+from .sites import NAV_ORDER, SITES
 from .store import DEFAULTS, Settings
 from .widgets import make_button, make_card, make_label, make_page_header, make_section_card
 
@@ -26,8 +26,6 @@ class SettingsTab(QWidget):
         self.settings: Settings = runtime.settings()
         self._loading = False
         self.checkboxes: dict[str, QCheckBox] = {}
-        self.sched_checks: dict[str, QCheckBox] = {}
-        self.time_edits: dict[str, QTimeEdit] = {}
         self._build_ui()
         self._load_from_settings()
 
@@ -78,10 +76,13 @@ class SettingsTab(QWidget):
         form.setVerticalSpacing(10)
         form.setColumnStretch(1, 1)
 
-        lbl = QLabel("默认打开的站点页")
+        lbl = QLabel("默认打开的页面")
         self.start_page_combo = QComboBox()
+        self.start_page_combo.addItem("首页", "home")
         for site in NAV_ORDER:
             self.start_page_combo.addItem(SITES[site]["name"], site)
+        self.start_page_combo.addItem("定时任务", "tasks")
+        self.start_page_combo.addItem("运行日志", "runs")
         self.start_page_combo.currentIndexChanged.connect(lambda _: self._save_misc())
         form.addWidget(lbl, 0, 0)
         form.addWidget(self.start_page_combo, 0, 1)
@@ -114,60 +115,12 @@ class SettingsTab(QWidget):
             "请手动点击查询或签到；主动开启对应开关后才会自动刷新。",
             "hint",
         ))
-        root.addWidget(card2)
-
-        # ---- 版本与更新 ------------------------------------------------------
-        card_upd, lay_upd = make_card()
-        lay_upd.addWidget(make_section_card("版本与更新", "自动检测 GitHub 最新版本，一键下载并原地覆盖安装，无需重新下载安装包"))
-        upd_row = QHBoxLayout()
-        upd_row.setSpacing(10)
-        self.update_current_label = QLabel(f"当前版本：V{APP_VERSION}")
-        self.update_current_label.setStyleSheet("font-weight:600;color:#1F2937;")
-        self.update_state_label = QLabel("尚未检查更新")
-        self.update_state_label.setObjectName("statusText")
-        self.btn_check_update = make_button("检查更新")
-        self.btn_check_update.clicked.connect(self._open_update_dialog)
-        upd_row.addWidget(self.update_current_label)
-        upd_row.addWidget(self.update_state_label, 1)
-        upd_row.addWidget(self.btn_check_update)
-        lay_upd.addLayout(upd_row)
-        chk_upd = QCheckBox("启动时自动检查版本更新（发现新版本时弹出更新提示）")
-        chk_upd.toggled.connect(lambda checked, k="check_update_on_start": self._on_toggle(k, checked))
-        self.checkboxes["check_update_on_start"] = chk_upd
-        lay_upd.addWidget(chk_upd)
-        lay_upd.addWidget(make_label(
-            "点击左下角版本号或上方「检查更新」可随时检查：发现新版本后点「立即更新」，程序会下载安装包、"
-            "自动退出并静默覆盖安装到原目录，随后重新启动，账号与配置全部保留。",
+        lay2.addWidget(make_label(
+            "每日定时任务已升级为左侧「定时任务」页（支持每天 / 每周 / 每月与立即运行），执行结果在「运行日志」页查看；"
+            "版本检测与一键更新已移至「首页」。",
             "hint",
         ))
-        root.addWidget(card_upd)
-
-        # ---- 每日定时 --------------------------------------------------------
-        card3, lay3 = make_card()
-        lay3.addWidget(make_section_card("每日定时", "到达设定时间后自动执行签到，每天执行一次"))
-        for site in NAV_ORDER:
-            row = QHBoxLayout()
-            row.setSpacing(10)
-            name = QLabel(site_name(site))
-            name.setMinimumWidth(150)
-            chk = QCheckBox("启用")
-            edit = QTimeEdit()
-            edit.setDisplayFormat("HH:mm")
-            edit.setWrapping(True)
-            btn_save = make_button("保存定时")
-            btn_off = make_button("停用定时")
-            btn_save.clicked.connect(lambda checked=False, s=site: self._save_schedule(s, True))
-            btn_off.clicked.connect(lambda checked=False, s=site: self._save_schedule(s, False))
-            row.addWidget(name)
-            row.addWidget(chk)
-            row.addWidget(edit)
-            row.addWidget(btn_save)
-            row.addWidget(btn_off)
-            row.addStretch(1)
-            lay3.addLayout(row)
-            self.sched_checks[site] = chk
-            self.time_edits[site] = edit
-        root.addWidget(card3)
+        root.addWidget(card2)
 
         # ---- 底部操作 --------------------------------------------------------
         action_card, action_lay = make_card()
@@ -202,18 +155,10 @@ class SettingsTab(QWidget):
         self._loading = True
         for key, box in self.checkboxes.items():
             box.setChecked(self.settings.get_bool(key))
-        idx = self.start_page_combo.findData(self.settings.get("start_page", "workbuddy"))
+        idx = self.start_page_combo.findData(self.settings.get("start_page", "home"))
         if idx >= 0:
             self.start_page_combo.setCurrentIndex(idx)
         self.timeout_spin.setValue(self.settings.timeout_sec())
-        for site in NAV_ORDER:
-            enabled, time_text = self.settings.schedule(site)
-            self.sched_checks[site].setChecked(enabled)
-            time = QTime.fromString(time_text, "HH:mm")
-            if not time.isValid():
-                time = QTime(8, 0)
-            self.time_edits[site].setTime(time)
-            self.time_edits[site].setEnabled(True)
         self._loading = False
 
     # ------------------------------------------------------------------ 回调
@@ -243,73 +188,25 @@ class SettingsTab(QWidget):
         self.settings.save()
         self._set_message("设置已保存" if ok else f"设置已保存；但{msg}")
 
-    def _save_schedule(self, site: str, enable: bool) -> None:
-        time_text = self.time_edits[site].time().toString("HH:mm")
-        self.sched_checks[site].setChecked(enable)
-        self.settings.set_schedule(site, enable, time_text)
-        if enable:
-            self._set_message(f"每日定时已保存并启用：{site_name(site)} 每天 {time_text}")
-        else:
-            self._set_message(f"每日定时已停用：{site_name(site)}")
-
     def _restore_defaults(self) -> None:
         self._loading = True
         for key, box in self.checkboxes.items():
             if key in DEFAULTS:
                 box.setChecked(str(DEFAULTS[key]).lower() in ("1", "true", "yes", "on"))
         self.timeout_spin.setValue(20)
-        idx = self.start_page_combo.findData("workbuddy")
+        idx = self.start_page_combo.findData("home")
         if idx >= 0:
             self.start_page_combo.setCurrentIndex(idx)
         self._loading = False
         for key in list(self.checkboxes.keys()):
             self.settings.set(key, self.checkboxes[key].isChecked(), save=False)
         self.settings.set("request_timeout", 20, save=False)
-        self.settings.set("start_page", "workbuddy", save=False)
+        self.settings.set("start_page", "home", save=False)
         self.settings.save()
         self._set_message("已恢复默认设置（账号、登录状态与签到记录均保留）")
 
     def _set_message(self, text: str) -> None:
         self.message.setText(text)
-
-    # ------------------------------------------------------------------ 版本更新
-    def _open_update_dialog(self) -> None:
-        mw = getattr(self, "main_window", None)
-        if mw is not None and hasattr(mw, "open_update_dialog"):
-            mw.open_update_dialog()
-
-    def refresh_update_status(self, manager) -> None:
-        """由主窗口在更新状态变化时调用，同步设置页的版本状态文字."""
-        label = getattr(self, "update_state_label", None)
-        if label is None:
-            return
-        try:
-            if manager.checking:
-                label.setText("正在检查更新...")
-                label.setStyleSheet("")
-            elif manager.downloading:
-                total = manager.total_bytes or 1
-                pct = int(manager.done_bytes * 100 / total)
-                label.setText(f"正在下载新版本 {pct}% ...")
-                label.setStyleSheet("color:#2563EB;")
-            elif manager.available():
-                latest = manager.latest_version()
-                if manager.installer:
-                    label.setText(f"新版本 V{latest} 安装包已下载，点击「检查更新」立即安装")
-                else:
-                    label.setText(f"发现新版本 V{latest}（当前 V{APP_VERSION}）")
-                label.setStyleSheet("color:#D97706;font-weight:600;")
-            elif manager.error:
-                label.setText(f"检查更新失败：{manager.error}")
-                label.setStyleSheet("color:#DC2626;")
-            elif manager.checked:
-                label.setText(f"已是最新版本（V{manager.latest_version() or APP_VERSION}）")
-                label.setStyleSheet("color:#16A34A;")
-            else:
-                label.setText("尚未检查更新")
-                label.setStyleSheet("")
-        except Exception:
-            pass
 
     # ------------------------------------------------------------------ 数据目录
     def _change_data_dir(self) -> None:
@@ -417,9 +314,10 @@ class GuidePage(QWidget):
             "<p>1. 左侧选择站点，点击「添加账号 / 登录账号」后在内嵌浏览器中完成登录（微信扫码 / 手机验证码 / 账号密码等），"
             "登录成功后会自动保存登录态，下次启动无需重新登录。</p>"
             "<p>2. 点击「查询 / 刷新」查看今日状态，点击「一键签到 / 自动任务」执行签到；执行过程中可等待状态栏提示。</p>"
-            "<p>3. 在「设置」中可开启每日定时、开机自动签到、失败每 30 分钟自动重试、托盘提醒等；默认不会自动查询状态。</p>"
-            "<p>4. 登录失效的账号会标记为「登录失效，请重新登录」，重新登录即可恢复；登录凭据仅保存在本机。</p>"
-            "<p>5. 右键系统托盘图标可显示主界面或退出软件。</p>"
+            "<p>3. 在「定时任务」页可新建每天 / 每周 / 每月的自动签到任务并启停或立即运行；每次执行结果在「运行日志」页查看；「首页」可检查版本并一键更新。</p>"
+            "<p>4. 在「设置」中可开启开机自动签到、失败每 30 分钟自动重试、托盘提醒等；默认不会自动查询状态。</p>"
+            "<p>5. 登录失效的账号会标记为「登录失效，请重新登录」，重新登录即可恢复；登录凭据仅保存在本机。</p>"
+            "<p>6. 右键系统托盘图标可显示主界面或退出软件。</p>"
         )
         general.setTextFormat(Qt.TextFormat.RichText)
         general.setWordWrap(True)
