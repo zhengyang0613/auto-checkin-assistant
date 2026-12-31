@@ -14,7 +14,6 @@ QToolTip {
 /* ---------- 侧边导航 ---------- */
 QWidget#sidebar { background: #FFFFFF; border-right: 1px solid #E5EAF2; }
 QLabel#brandTitle { font-size: 16px; font-weight: 700; color: #1F2937; }
-QLabel#brandSub { font-size: 14px; color: #9AA3B2; }
 QListWidget#navList {
     background: transparent; border: none; outline: none;
     padding: 0px;
@@ -32,18 +31,19 @@ QListWidget#navList::item:selected {
     border: 1px solid #1D4ED8;
 }
 QListWidget#navList::item:selected:hover { background: #1D4ED8; color: #FFFFFF; }
-QFrame#sideDivider { background: #EDF1F7; border: none; max-height: 1px; }
-QLabel#sideNote { color: #9AA3B2; font-size: 14px; }
 QLabel#sideCredit { color: #9AA3B2; font-size: 12px; }
 QPushButton#versionChip {
-    text-align: left; background: transparent; border: 1px solid transparent;
-    color: #9AA3B2; font-size: 12px; padding: 4px 6px; border-radius: 8px;
+    background: #EEF3FA; border: 1px solid #E5EAF2; color: #475569;
+    font-size: 12px; font-weight: 600; padding: 0 8px; min-height: 0; border-radius: 6px;
 }
-QPushButton#versionChip:hover { background: #F3F6FB; color: #2563EB; }
+QPushButton#versionChip:hover, QPushButton#versionChip:focus {
+    background: #E8F0FF; color: #1D4ED8; border-color: #A9C2F7;
+}
 QPushButton#versionChip[update="true"] {
     background: #FFF4D6; border: 1px solid #F6D58E; color: #B45309; font-weight: 600;
 }
 QPushButton#versionChip[update="true"]:hover { background: #FFEBB8; border-color: #EFC470; }
+QPushButton#versionChip[update="true"]:focus { border-color: #B45309; }
 
 /* ---------- 滚动区域 ---------- */
 QScrollArea { background: transparent; border: none; }
@@ -210,22 +210,55 @@ QMenu::item { padding: 6px 16px; border-radius: 6px; }
 QMenu::item:selected { background: #2563EB; color: #FFFFFF; }
 QMenu::separator { height: 1px; background: #E5EAF2; margin: 5px 8px; }
 
-/* ---------- 首页（版本检测 / 站点概览） ---------- */
-QLabel#homeVersionBig { font-size: 34px; font-weight: 700; color: #1F2937; }
-QLabel#homeUpdateTitle { font-size: 15px; font-weight: 600; color: #1F2937; }
-QLabel#homeBadge {
-    border-radius: 10px; padding: 4px 12px; font-size: 13px; font-weight: 600;
-    background: #EEF1F6; color: #6B7280;
+/* ---------- 版本浮层 ---------- */
+QFrame#versionPopover {
+    background: #FFFFFF; border: 1px solid #CFD9E9; border-radius: 8px;
 }
-QLabel#homeBadge[kind="ok"] { background: #ECFDF5; color: #059669; }
-QLabel#homeBadge[kind="warn"] { background: #FFF4D6; color: #B45309; }
-QLabel#homeBadge[kind="error"] { background: #FEF2F2; color: #DC2626; }
-QLabel#homeBadge[kind="checking"] { background: #EEF3FF; color: #2563EB; }
-QProgressBar#homeProgress {
-    border: none; background: #E5EAF2; border-radius: 5px;
-    min-height: 10px; max-height: 10px;
+QLabel#versionHeading { color: #475569; font-size: 13px; font-weight: 600; }
+QLabel#versionNumber { color: #172554; font-size: 23px; font-weight: 700; }
+QLabel#versionStatus {
+    background: #F1F5F9; color: #475569; border-radius: 6px;
+    padding: 3px 7px; font-size: 12px; font-weight: 600;
 }
-QProgressBar#homeProgress::chunk { background: #2563EB; border-radius: 5px; }
+QLabel#versionStatus[kind="ok"] { background: #DCFCE7; color: #166534; }
+QLabel#versionStatus[kind="new"] { background: #FFF4D6; color: #92400E; }
+QLabel#versionStatus[kind="active"] { background: #E8F0FF; color: #1D4ED8; }
+QLabel#versionStatus[kind="error"] { background: #FEE2E2; color: #B91C1C; }
+QLabel#versionDetail, QCheckBox#versionAutocheck { color: #516179; font-size: 13px; }
+QCheckBox#versionAutocheck:focus { color: #1D4ED8; text-decoration: underline; }
+QPushButton#versionLink {
+    background: transparent; color: #1D4ED8; border: 1px solid transparent;
+    min-height: 24px; padding: 0 5px; font-size: 13px;
+}
+QPushButton#versionLink:hover { background: #E8F0FF; }
+QPushButton#versionLink:focus { border-color: #A9C2F7; }
+QPushButton#versionLink:disabled { background: transparent; color: #8290A6; }
+QProgressBar#versionProgress {
+    border: none; background: #E5EAF2; border-radius: 3px;
+    min-height: 6px; max-height: 6px;
+}
+QProgressBar#versionProgress::chunk { background: #2563EB; border-radius: 3px; }
+
+QPushButton#versionDisclosure {
+    text-align: left; background: transparent; border: 1px solid transparent;
+    color: #475569; min-height: 25px; padding: 0 5px; font-size: 13px;
+}
+QPushButton#versionDisclosure:hover, QPushButton#versionDisclosure:checked {
+    background: #F1F5FB; color: #1D4ED8;
+}
+QPushButton#versionDisclosure:focus { border-color: #A9C2F7; }
+QListWidget#rollbackVersions {
+    border: 1px solid #E5EAF2; border-radius: 6px; background: #F8FAFD;
+}
+QListWidget#rollbackVersions::item { padding: 0 7px; border-radius: 4px; }
+QListWidget#rollbackVersions::item:hover { background: #EEF3FA; }
+QListWidget#rollbackVersions::item:selected { color: #1D4ED8; background: #DFEAFF; }
+QPushButton#rollbackAction {
+    background: #FFFFFF; color: #1D4ED8; border-color: #A9C2F7; min-height: 27px;
+}
+QPushButton#rollbackAction:hover { background: #E8F0FF; }
+QPushButton#rollbackAction:focus { border-color: #2563EB; }
+QPushButton#rollbackAction:disabled { background: #F5F6F8; color: #8290A6; border-color: #E5EAF2; }
 
 /* ---------- 表格里的文字链接 / 搜索框 ---------- */
 QPushButton#linkBtn {

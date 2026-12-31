@@ -15,29 +15,35 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from itertools import count
 from pathlib import Path
 from typing import Callable
 
 import requests
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (
-    QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
-    QVBoxLayout, QWidget,
-)
+from PySide6.QtCore import QObject, Signal
 
-from . import APP_DISPLAY_NAME, APP_VERSION, runtime
+from . import APP_VERSION, runtime
 from .paths import ensure_dir
+from .store import launch_pointer_file
 
 REPO = "zhengyang0613/auto-checkin-assistant"
-API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+API_RELEASES = f"https://api.github.com/repos/{REPO}/releases"
+API_LATEST = f"{API_RELEASES}/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 USER_AGENT = f"CheckinAssistant/{APP_VERSION}"
 ASSET_RE = re.compile(r"^CheckinAssistant-(v?[0-9][0-9A-Za-z._-]*)-Windows-x64-Setup\.exe$", re.I)
+
+# 此版本开始以 tasks.json 保存计划任务，低于该版本的安装包不能读取。
+# 数据格式变更时需要重新评估这个兼容下限。
+FIRST_TASK_VERSION = "1.4.0"
+STABLE_TAG = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)")
+SHA256_DIGEST = re.compile(r"sha256:[a-f0-9]{64}", re.IGNORECASE)
 
 # 测试/自检用：把更新源指到本地 HTTP 服务（返回与 GitHub API 同结构的 JSON）
 ENV_FEED = "CHECKIN_UPDATE_FEED"
@@ -151,6 +157,54 @@ def fetch_latest_release(timeout: float = 8.0) -> dict:
     raise UpdateError(f"更新服务器返回异常（HTTP {resp.status_code}）")
 
 
+def rollback_releases(payload: list[dict], current: str) -> list[dict]:
+    """仅列出理解现有任务格式、且有可验证官方安装包的历史版本。"""
+    releases: dict[str, dict] = {}
+    for item in payload:
+        if not isinstance(item, dict) or item.get("draft") or item.get("prerelease"):
+            continue
+        tag = item.get("tag_name", "")
+        match = STABLE_TAG.fullmatch(tag) if isinstance(tag, str) else None
+        if match is None:
+            continue
+        version = match[1]
+        if not is_newer(current, version) or is_newer(FIRST_TASK_VERSION, version):
+            continue
+
+        filename = f"CheckinAssistant-V{version}-Windows-x64-Setup.exe"
+        assets = item.get("assets")
+        if not isinstance(assets, list):
+            continue
+        selected = [asset for asset in assets if isinstance(asset, dict) and asset.get("name") == filename]
+        if not selected:
+            continue
+        try:
+            info = parse_release({**item, "assets": selected})
+        except (ValueError, TypeError):
+            continue
+        official_url = f"https://github.com/{REPO}/releases/download/{tag}/{filename}"
+        if info["asset_url"] == official_url and info["asset_size"] > 0 and SHA256_DIGEST.fullmatch(info["asset_digest"]):
+            releases[version] = info
+    return sorted(releases.values(), key=lambda info: parse_version(info["version"]), reverse=True)
+
+
+def fetch_rollback_releases(timeout: float = 10.0) -> list[dict]:
+    items: list[dict] = []
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": USER_AGENT}
+    for page in count(1):
+        try:
+            response = requests.get(API_RELEASES, params={"per_page": 100, "page": page}, headers=headers, timeout=timeout)
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, list):
+                raise ValueError("Expected a list of releases")
+            items.extend(payload)
+            if not response.links.get("next"):
+                return rollback_releases(items, APP_VERSION)
+        except (requests.RequestException, ValueError) as exc:
+            raise UpdateError("无法读取历史版本，请检查网络后重试") from exc
+
+
 # ---------------------------------------------------------------------------
 # 下载
 # ---------------------------------------------------------------------------
@@ -216,8 +270,6 @@ def download_update_asset(
                     old.unlink()
                 except OSError:
                     pass
-        if target.exists():
-            target.unlink()
         part.replace(target)
         return target
     except UpdateError:
@@ -254,21 +306,43 @@ def current_executable() -> str | None:
     return str(Path(sys.executable).resolve())
 
 
+def backup_rollback_data(target_version: str) -> Path:
+    """备份结构化数据；浏览器 Profile 继续使用原位置。"""
+    data_dir = runtime.data_dir()
+    parent = ensure_dir(data_dir / "rollback-backups")
+    backup_dir = Path(tempfile.mkdtemp(prefix=f"v{APP_VERSION}-to-v{target_version}-", dir=parent))
+    sources = [data_dir / name for name in ("config.ini", "accounts.json", "cookies.dat", "tasks.json", "run_history.json")]
+    for source in (*sources, launch_pointer_file()):
+        if source.is_file():
+            shutil.copy2(source, backup_dir / source.name)
+    return backup_dir
+
+
 def build_apply_script(installer: Path, install_dir: Path, exe: str, log_file: Path | None = None) -> str:
-    """生成「等程序退出 → 静默覆盖安装 → 清理安装包 → 重启程序」的批处理内容."""
-    log_arg = f' /LOG="{log_file}"' if log_file is not None else ""
-    return (
-        "@echo off\r\n"
-        "ping -n 5 127.0.0.1 >nul\r\n"
-        f'start "" /wait "{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
-        f' /DIR="{install_dir}"{log_arg}\r\n'
-        f'del /f /q "{installer}" >nul 2>nul\r\n'
-        f'start "" "{exe}"\r\n'
-        "exit /b 0\r\n"
-    )
+    """等待程序退出，覆盖安装，然后重新打开原路径。"""
+    def literal(path: str | Path) -> str:
+        return str(path).replace("%", "%%")
+
+    setup = literal(installer)
+    log_arg = f' /LOG="{literal(log_file)}"' if log_file is not None else ""
+    return "\r\n".join((
+        "@echo off",
+        "setlocal DisableDelayedExpansion",
+        "chcp 65001 >nul",
+        "ping -n 5 127.0.0.1 >nul",
+        f'start "" /wait "{setup}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+        f' /DIR="{literal(install_dir)}"{log_arg}',
+        'set "install_result=%errorlevel%"',
+        f'if "%install_result%"=="0" del /f /q "{setup}" >nul 2>nul',
+        f'start "" "{literal(exe)}"',
+        'exit /b %install_result%',
+        "",
+    ))
 
 
-def apply_update_and_restart(installer: str | Path) -> tuple[bool, str]:
+def apply_update_and_restart(
+    installer: str | Path, rollback: dict | None = None
+) -> tuple[bool, str]:
     """拉起批处理：等待本程序退出后静默覆盖安装，并重新启动新版本."""
     installer_path = Path(installer)
     if not installer_path.is_file():
@@ -281,18 +355,27 @@ def apply_update_and_restart(installer: str | Path) -> tuple[bool, str]:
         return False, "当前为源码运行模式，无法原地覆盖更新，请下载安装包手动安装"
     if not exe.lower().endswith("checkinassistant.exe"):
         return False, "当前运行的不是打包安装版程序，无法自动覆盖更新"
+    if rollback is not None:
+        try:
+            if (
+                installer_path.stat().st_size != rollback["asset_size"]
+                or "sha256:" + _sha256_file(installer_path) != rollback["asset_digest"].lower()
+            ):
+                return False, "回退安装包校验失败，请重新下载"
+            backup_rollback_data(rollback["version"])
+        except OSError:
+            return False, "未能校验安装包或备份账号、任务和配置，当前版本未更改"
+
     script_path = updates_dir() / "apply_update.bat"
     log_file = updates_dir() / "apply_update.log"
     content = build_apply_script(installer_path, install_dir, exe, log_file)
     try:
-        encoding = "mbcs" if os.name == "nt" else "utf-8"
-        with open(script_path, "w", encoding=encoding, errors="replace", newline="") as fh:
-            fh.write(content)
+        script_path.write_text(content, encoding="utf-8", newline="")
     except Exception as exc:  # noqa: BLE001
         return False, f"无法写入更新脚本：{exc}"
     try:
         subprocess.Popen(
-            ["cmd.exe", "/c", str(script_path)],
+            ["cmd.exe", "/d", "/v:off", "/c", script_path.name],
             cwd=str(script_path.parent),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             close_fds=True,
@@ -312,6 +395,7 @@ class UpdateManager(QObject):
     state_changed = Signal()
     download_finished = Signal(bool, str)  # ok, 安装包路径或错误信息
     _check_done = Signal(bool, object, str)
+    _history_done = Signal(object, str)
     _download_done = Signal(bool, str)
     _progress = Signal(int, int)
 
@@ -326,8 +410,16 @@ class UpdateManager(QObject):
         self.done_bytes = 0
         self.total_bytes = 0
         self.installer: str = ""
+        self.history: list[dict] | None = None
+        self.loading_history = False
+        self.history_error = ""
+        self.rollback_error = ""
+        self.rollback_version = ""
+        self.rollback_installer = ""
+        self._downloading_rollback = False
         self._cancel_event = threading.Event()
         self._check_done.connect(self._on_check_done)
+        self._history_done.connect(self._on_history_done)
         self._download_done.connect(self._on_download_done)
         self._progress.connect(self._on_progress)
 
@@ -345,7 +437,7 @@ class UpdateManager(QObject):
 
     # -- 检查更新 -----------------------------------------------------------
     def check(self) -> None:
-        if self.checking:
+        if self.checking or self.downloading:
             return
         self.checking = True
         self.error = ""
@@ -364,28 +456,68 @@ class UpdateManager(QObject):
         self.checked = True
         self.checked_at = time.time()
         if ok and isinstance(info, dict):
+            previous = self.info or {}
+            asset_keys = ("version", "asset_url", "asset_digest")
+            if any(previous.get(key) != info.get(key) for key in asset_keys):
+                self.installer = ""
             self.info = info
             self.error = ""
-            # 换了新版本信息，之前下载的旧安装包不再适用
-            if self.installer and not os.path.isfile(self.installer):
-                self.installer = ""
         else:
             self.error = error or "检查更新失败"
         self.state_changed.emit()
 
-    # -- 下载安装包 ---------------------------------------------------------
-    def start_download(self) -> None:
-        if self.downloading or not self.available() or not self.info:
+    def load_history(self) -> None:
+        if self.loading_history:
             return
-        info = dict(self.info)
+        self.loading_history = True
+        self.history_error = ""
+        self.state_changed.emit()
+        threading.Thread(target=self._run_history, daemon=True).start()
+
+    def _run_history(self) -> None:
+        try:
+            self._history_done.emit(fetch_rollback_releases(), "")
+        except UpdateError as exc:
+            self._history_done.emit(None, str(exc))
+
+    def _on_history_done(self, releases, error: str) -> None:
+        self.loading_history = False
+        self.history = releases
+        self.history_error = error
+        self.state_changed.emit()
+
+    def rollback_release(self, version: str) -> dict | None:
+        return next((info for info in self.history or () if info["version"] == version), None)
+
+    # -- 下载安装包 ---------------------------------------------------------
+    def start_download(self) -> bool:
+        if self.available() and self.info:
+            return self._start_download(self.info)
+        return False
+
+    def start_rollback(self, version: str) -> bool:
+        info = self.rollback_release(version)
+        return self._start_download(info, rollback=True) if info else False
+
+    def _start_download(self, release: dict, rollback: bool = False) -> bool:
+        if self.checking or self.downloading:
+            return False
+        info = dict(release)
         self.downloading = True
-        self.error = ""
-        self.installer = ""
+        self._downloading_rollback = rollback
+        if rollback:
+            self.rollback_version = info["version"]
+            self.rollback_installer = ""
+            self.rollback_error = ""
+        else:
+            self.error = ""
+            self.installer = ""
         self.done_bytes = 0
         self.total_bytes = int(info.get("asset_size") or 0)
         self._cancel_event = threading.Event()
         self.state_changed.emit()
         threading.Thread(target=self._run_download, args=(info,), daemon=True).start()
+        return True
 
     def cancel_download(self) -> None:
         self._cancel_event.set()
@@ -408,381 +540,17 @@ class UpdateManager(QObject):
 
     def _on_download_done(self, ok: bool, payload: str) -> None:
         self.downloading = False
-        if ok:
+        if self._downloading_rollback:
+            if ok:
+                self.rollback_installer = payload
+                self.rollback_error = ""
+            else:
+                self.rollback_error = payload or "下载失败"
+        elif ok:
             self.installer = payload
             self.error = ""
         else:
             self.error = payload or "下载失败"
+        self._downloading_rollback = False
         self.state_changed.emit()
         self.download_finished.emit(ok, payload)
-
-
-# ---------------------------------------------------------------------------
-# 更新面板
-# ---------------------------------------------------------------------------
-
-def _fmt_size(num: float) -> str:
-    if num >= 1048576:
-        return f"{num / 1048576:.1f} MB"
-    if num >= 1024:
-        return f"{num / 1024:.0f} KB"
-    return f"{int(num)} B"
-
-
-_UPDATE_QSS = """
-QDialog#updateDialog { background: #FFFFFF; }
-QLabel#updateTitle { font-size: 16px; font-weight: 700; color: #1F2937; }
-QPushButton#updateRefresh {
-    border: none; background: transparent; color: #6B7280; font-size: 13px;
-    padding: 4px 8px; border-radius: 6px;
-}
-QPushButton#updateRefresh:hover { background: #F3F6FB; color: #2563EB; }
-QPushButton#updateRefresh:disabled { color: #C3CAD6; }
-QFrame#updateDivider { background: #EDF1F7; border: none; max-height: 1px; }
-QLabel#updateCurrent { font-size: 34px; font-weight: 700; color: #1F2937; }
-QLabel#updateLatest { font-size: 13px; color: #6B7280; }
-QFrame#updateBanner { background: #FFF7E6; border: 1px solid #FADB9B; border-radius: 10px; }
-QLabel#updateBannerTitle { font-size: 15px; font-weight: 700; color: #D97706; }
-QLabel#updateBannerSub { font-size: 12px; color: #B45309; }
-QLabel#updateBannerIcon {
-    background: #FDE9BE; color: #D97706; border-radius: 16px;
-    min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px;
-    font-size: 18px; font-weight: 700;
-}
-QLabel#updateNotes { font-size: 12px; color: #8A6A2F; }
-QPushButton#updateAction {
-    background: #2563EB; border: 1px solid #2563EB; color: #FFFFFF;
-    border-radius: 10px; padding: 11px 16px; font-size: 16px; font-weight: 700;
-}
-QPushButton#updateAction:hover { background: #1D4ED8; border-color: #1D4ED8; }
-QPushButton#updateAction:pressed { background: #1E40AF; }
-QPushButton#updateAction:disabled { background: #C5D4F6; border-color: #C5D4F6; color: #FFFFFF; }
-QPushButton#updateAction[state="idle"]:disabled { background: #EEF1F6; border-color: #E2E6EC; color: #9AA3B2; }
-QPushButton#updateLink {
-    border: none; background: transparent; color: #4B5563; font-size: 13px; padding: 4px;
-}
-QPushButton#updateLink:hover { color: #2563EB; }
-QPushButton#updateLink:disabled { color: #C3CAD6; }
-QLabel#updateStatus { font-size: 13px; color: #6B7280; }
-QLabel#updateStatus[error="true"] { color: #DC2626; }
-QProgressBar#updateProgress {
-    border: none; background: #E5EAF2; border-radius: 5px;
-    min-height: 10px; max-height: 10px;
-}
-QProgressBar#updateProgress::chunk { background: #2563EB; border-radius: 5px; }
-"""
-
-
-def _first_lines(text: str, max_lines: int = 4, max_chars: int = 240) -> str:
-    lines = [ln.strip() for ln in (text or "").replace("\r", "").split("\n") if ln.strip()]
-    out = "\n".join(lines[:max_lines])
-    if len(out) > max_chars:
-        out = out[:max_chars].rstrip() + " …"
-    return out
-
-
-class UpdateDialog(QDialog):
-    """「当前版本 / 最新版本 / 立即更新 / 查看更新日志」面板."""
-
-    def __init__(self, manager: UpdateManager, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.manager = manager
-        self._installing = False
-        self._seen_progress = -1
-
-        self.setObjectName("updateDialog")
-        self.setWindowTitle(f"检查更新 - {APP_DISPLAY_NAME}")
-        self.setModal(False)
-        self.setFixedWidth(380)
-        self.setStyleSheet(_UPDATE_QSS)
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(22, 16, 22, 18)
-        root.setSpacing(10)
-
-        head = QHBoxLayout()
-        head.setSpacing(6)
-        title = QLabel("当前版本")
-        title.setObjectName("updateTitle")
-        head.addWidget(title)
-        head.addStretch(1)
-        self.btn_refresh = QPushButton("刷新")
-        self.btn_refresh.setObjectName("updateRefresh")
-        self.btn_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_refresh.setToolTip("重新检查最新版本")
-        self.btn_refresh.clicked.connect(self._on_refresh)
-        head.addWidget(self.btn_refresh)
-        root.addLayout(head)
-
-        divider = QFrame()
-        divider.setObjectName("updateDivider")
-        divider.setFixedHeight(1)
-        root.addWidget(divider)
-
-        self.lbl_current = QLabel(f"v{APP_VERSION}")
-        self.lbl_current.setObjectName("updateCurrent")
-        self.lbl_current.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(self.lbl_current)
-
-        self.lbl_latest = QLabel("正在检查最新版本...")
-        self.lbl_latest.setObjectName("updateLatest")
-        self.lbl_latest.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(self.lbl_latest)
-
-        # 新版本提示卡片
-        self.banner = QFrame()
-        self.banner.setObjectName("updateBanner")
-        b_lay = QVBoxLayout(self.banner)
-        b_lay.setContentsMargins(14, 12, 14, 12)
-        b_lay.setSpacing(8)
-        b_top = QHBoxLayout()
-        b_top.setSpacing(10)
-        self.lbl_banner_icon = QLabel("↓")
-        self.lbl_banner_icon.setObjectName("updateBannerIcon")
-        self.lbl_banner_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        b_top.addWidget(self.lbl_banner_icon)
-        b_text = QVBoxLayout()
-        b_text.setSpacing(2)
-        self.lbl_banner_title = QLabel("有新版本可用！")
-        self.lbl_banner_title.setObjectName("updateBannerTitle")
-        self.lbl_banner_sub = QLabel("")
-        self.lbl_banner_sub.setObjectName("updateBannerSub")
-        self.lbl_banner_sub.setWordWrap(True)
-        b_text.addWidget(self.lbl_banner_title)
-        b_text.addWidget(self.lbl_banner_sub)
-        b_top.addLayout(b_text, 1)
-        b_lay.addLayout(b_top)
-        self.lbl_notes = QLabel("")
-        self.lbl_notes.setObjectName("updateNotes")
-        self.lbl_notes.setWordWrap(True)
-        self.lbl_notes.setTextFormat(Qt.TextFormat.PlainText)
-        b_lay.addWidget(self.lbl_notes)
-        self.banner.setVisible(False)
-        root.addWidget(self.banner)
-
-        self.progress = QProgressBar()
-        self.progress.setObjectName("updateProgress")
-        self.progress.setTextVisible(False)
-        self.progress.setRange(0, 100)
-        self.progress.setValue(0)
-        self.progress.setVisible(False)
-        root.addWidget(self.progress)
-
-        self.btn_action = QPushButton("正在检查更新...")
-        self.btn_action.setObjectName("updateAction")
-        self.btn_action.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_action.setMinimumHeight(44)
-        self.btn_action.clicked.connect(self._on_action)
-        root.addWidget(self.btn_action)
-
-        self.btn_cancel = QPushButton("取消下载")
-        self.btn_cancel.setObjectName("updateLink")
-        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_cancel.setVisible(False)
-        self.btn_cancel.clicked.connect(self._on_cancel_download)
-        root.addWidget(self.btn_cancel, 0, Qt.AlignmentFlag.AlignHCenter)
-
-        self.btn_notes = QPushButton("查看更新日志 ↗")
-        self.btn_notes.setObjectName("updateLink")
-        self.btn_notes.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_notes.clicked.connect(self._open_release_notes)
-        root.addWidget(self.btn_notes, 0, Qt.AlignmentFlag.AlignHCenter)
-
-        self.status = QLabel("")
-        self.status.setObjectName("updateStatus")
-        self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status.setWordWrap(True)
-        root.addWidget(self.status)
-
-        self.manager.state_changed.connect(self.refresh)
-        self.manager.download_finished.connect(self._on_download_finished)
-        self.refresh()
-
-    # -- 外部入口 -----------------------------------------------------------
-    def show_and_check(self) -> None:
-        self.center_on_parent()
-        self.show()
-        self.raise_()
-        self.activateWindow()
-        if not self.manager.checking and not self.manager.checked:
-            self.manager.check()
-        elif self.manager.error and not self.manager.downloading:
-            # 之前检查失败，打开时自动重试一次
-            self.manager.check()
-
-    def center_on_parent(self) -> None:
-        parent = self.parentWidget()
-        if parent is None:
-            return
-        geo = parent.frameGeometry()
-        self.adjustSize()
-        size = self.sizeHint()
-        self.move(geo.center().x() - size.width() // 2, geo.center().y() - size.height() // 2 - 20)
-
-    # -- 交互 ---------------------------------------------------------------
-    def _on_refresh(self) -> None:
-        if self.manager.downloading:
-            return
-        self.manager.check()
-
-    def _on_action(self) -> None:
-        m = self.manager
-        if self._installing or m.checking or m.downloading:
-            return
-        if not m.checked or m.error:
-            m.check()
-            return
-        if not m.available():
-            return
-        if not is_frozen():
-            # 源码运行模式：无法原地覆盖，打开发布页手动下载
-            self._open_release_notes()
-            return
-        if m.installer and os.path.isfile(m.installer):
-            self._install(m.installer)
-            return
-        m.start_download()
-
-    def _on_cancel_download(self) -> None:
-        if self.manager.downloading:
-            self.manager.cancel_download()
-
-    def _open_release_notes(self) -> None:
-        url = str((self.manager.info or {}).get("html_url") or RELEASES_URL)
-        QDesktopServices.openUrl(QUrl(url))
-
-    def _on_download_finished(self, ok: bool, payload: str) -> None:
-        if ok and os.path.isfile(payload) and self.isVisible():
-            # 下载完成立即安装并重启（用户点了「立即更新」的完整流程）
-            QTimer.singleShot(250, lambda: self._install(payload))
-
-    def _install(self, installer_path: str) -> None:
-        if self._installing:
-            return
-        ok, msg = apply_update_and_restart(installer_path)
-        if not ok:
-            self.manager.error = msg
-            self.refresh()
-            return
-        self._installing = True
-        self.status.setProperty("error", "false")
-        self.status.setText("下载完成，正在退出并安装更新，程序会自动重启...")
-        self.btn_action.setEnabled(False)
-        self.btn_action.setText("正在安装更新...")
-        self.btn_refresh.setEnabled(False)
-        self.btn_cancel.setVisible(False)
-        QTimer.singleShot(900, self._quit_app)
-
-    def _quit_app(self) -> None:
-        parent = self.manager.parent()
-        if parent is not None and hasattr(parent, "quit_application"):
-            parent.quit_application()
-        else:
-            QApplication.quit()
-
-    # -- 状态刷新 -----------------------------------------------------------
-    def _set_status(self, text: str, error: bool = False) -> None:
-        self.status.setText(text)
-        self.status.setProperty("error", "true" if error else "false")
-        self.status.style().unpolish(self.status)
-        self.status.style().polish(self.status)
-
-    def _set_action(self, text: str, enabled: bool, primary: bool = True) -> None:
-        self.btn_action.setText(text)
-        self.btn_action.setEnabled(enabled)
-        self.btn_action.setProperty("state", "active" if primary else "idle")
-        self.btn_action.style().unpolish(self.btn_action)
-        self.btn_action.style().polish(self.btn_action)
-
-    def refresh(self) -> None:
-        m = self.manager
-        if self._installing:
-            return
-
-        # 状态机：下载中 > 已下载待安装 > 新版本可更新 > 已是最新 / 检查中 / 出错
-        if m.downloading:
-            done, total = m.done_bytes, m.total_bytes
-            pct = int(done * 100 / total) if total else 0
-            self.progress.setVisible(True)
-            if total:
-                self.progress.setRange(0, 100)
-                self.progress.setValue(max(0, min(100, pct)))
-            else:
-                self.progress.setRange(0, 0)
-            self.banner.setVisible(False)
-            self.lbl_latest.setText(f"最新版本：v{m.latest_version()}")
-            self._set_action(f"正在下载 {pct}%" if total else "正在下载...", False)
-            self.btn_cancel.setVisible(True)
-            self.btn_refresh.setEnabled(False)
-            size_txt = f"{_fmt_size(done)} / {_fmt_size(total)}" if total else _fmt_size(done)
-            self._set_status(f"正在下载安装包（{size_txt}），请稍候...")
-            return
-
-        self.progress.setVisible(False)
-        self.btn_cancel.setVisible(False)
-        self.btn_refresh.setEnabled(not m.checking)
-
-        if m.checking:
-            self.banner.setVisible(False)
-            self.lbl_latest.setText("最新版本：检查中...")
-            self._set_action("正在检查更新...", False, primary=False)
-            self._set_status("正在检查最新版本...")
-            return
-
-        if m.error and not m.available():
-            self.banner.setVisible(False)
-            if m.info:
-                self.lbl_latest.setText(f"最新版本：v{m.latest_version()}")
-            else:
-                self.lbl_latest.setText("最新版本：未知")
-            self._set_action("重试检查", True)
-            self._set_status(m.error, error=True)
-            return
-
-        if m.available() and m.info:
-            latest = m.latest_version()
-            self.lbl_latest.setText(f"最新版本：v{latest}")
-            self.banner.setVisible(True)
-            self.lbl_banner_title.setText("有新版本可用！")
-            sub = f"v{latest}"
-            published = str(m.info.get("published_at") or "")[:10]
-            if published:
-                sub += f"  ·  {published} 发布"
-            if m.info.get("asset_size"):
-                sub += f"  ·  {_fmt_size(float(m.info['asset_size']))}"
-            self.lbl_banner_sub.setText(sub)
-            notes = _first_lines(str(m.info.get("notes") or ""))
-            self.lbl_notes.setText(notes)
-            self.lbl_notes.setVisible(bool(notes))
-            self.btn_notes.setText("查看更新日志 ↗")
-            self.btn_notes.setEnabled(True)
-            if m.installer and os.path.isfile(m.installer) and is_frozen():
-                self._set_action("立即安装更新", True)
-                self._set_status("安装包已下载就绪，点击后程序会退出、静默覆盖安装并自动重启。")
-            elif is_frozen():
-                self._set_action("立即更新", True)
-                if m.error:
-                    self._set_status(m.error, error=True)
-                else:
-                    self._set_status("点击「立即更新」下载安装包并自动覆盖当前版本。")
-            else:
-                self._set_action("打开发布页下载", True)
-                self._set_status("当前为源码运行模式，无法原地覆盖更新，点击将打开发布页下载安装包。")
-            return
-
-        # 已是最新版本
-        self.banner.setVisible(False)
-        if m.info:
-            self.lbl_latest.setText(f"最新版本：v{m.latest_version()}")
-            self._set_action("已是最新版本", False, primary=False)
-            self._set_status("当前已是最新版本")
-            self.btn_notes.setEnabled(True)
-        else:
-            self.lbl_latest.setText("最新版本：未知")
-            self._set_action("重试检查", True)
-            self._set_status("尚未检查更新")
-
-    def reject(self) -> None:  # noqa: D401
-        if self.manager.downloading:
-            self.manager.cancel_download()
-        super().reject()

@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+    QApplication, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QMenu, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
@@ -26,8 +26,9 @@ from .scheduler import Scheduler
 from .sites import SITES
 from .tasks_page import TasksPage
 from .theme import make_app_icon
-from .updater import UpdateDialog, UpdateManager
-from .widgets import make_button
+from .updater import UpdateManager
+from .version_popover import VersionPopover
+from .widgets import make_button, repolish
 
 
 class MainWindow(QMainWindow):
@@ -43,7 +44,6 @@ class MainWindow(QMainWindow):
         self._page_by_key: dict[str, QWidget] = {}
         self._quitting = False
         self._update_prompted = False
-        self.update_dialog: UpdateDialog | None = None
 
         self._build_pages()
         self._build_ui()
@@ -51,7 +51,11 @@ class MainWindow(QMainWindow):
 
         self.update_manager = UpdateManager(self)
         self.update_manager.state_changed.connect(self._on_update_state)
-        self.home_page.bind_update_manager(self.update_manager)
+        self.version_popover = VersionPopover(
+            self.update_manager, self.settings, self.version_chip, self,
+            task_running=lambda: self.scheduler.is_busy(),
+        )
+        self.version_popover.restart_requested.connect(self.quit_application)
         self._refresh_version_chip()
 
         for page in self.pages:
@@ -99,23 +103,36 @@ class MainWindow(QMainWindow):
         # 侧边导航
         sidebar = QWidget()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(236)
+        sidebar.setFixedWidth(208)
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(16, 16, 16, 14)
+        side.setContentsMargins(12, 14, 12, 12)
         side.setSpacing(6)
 
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
+        brand_icon = QLabel()
+        brand_icon.setPixmap(self.windowIcon().pixmap(32, 32))
+        brand_row.addWidget(brand_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        brand_labels = QVBoxLayout()
+        brand_labels.setSpacing(3)
         brand = QLabel(APP_DISPLAY_NAME)
         brand.setObjectName("brandTitle")
-        side.addWidget(brand)
-        brand_sub = QLabel("多站点 ｜ 多账号")
-        brand_sub.setObjectName("brandSub")
-        side.addWidget(brand_sub)
+        brand_labels.addWidget(brand)
+
+        self.version_chip = QPushButton(f"v{APP_VERSION}")
+        self.version_chip.setObjectName("versionChip")
+        self.version_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.version_chip.setFixedHeight(24)
+        self.version_chip.setAccessibleName(f"版本与更新，当前版本 {APP_VERSION}")
+        self.version_chip.clicked.connect(self._on_version_chip_clicked)
+        brand_labels.addWidget(self.version_chip, 0, Qt.AlignmentFlag.AlignLeft)
+        brand_row.addLayout(brand_labels, 1)
+        side.addLayout(brand_row)
         side.addSpacing(10)
 
         self.nav = QListWidget()
         self.nav.setObjectName("navList")
         self.nav.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.nav.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("contentArea")
@@ -138,7 +155,7 @@ class MainWindow(QMainWindow):
 
         for key, label, page in entries:
             item = QListWidgetItem(label)
-            item.setSizeHint(QSize(0, 40))
+            item.setSizeHint(QSize(0, 36))
             item.setData(Qt.ItemDataRole.UserRole, key)
             self.nav.addItem(item)
             self.stack.addWidget(page)
@@ -151,21 +168,6 @@ class MainWindow(QMainWindow):
         self.btn_sign_all.setToolTip("只处理当前已登录的站点和账号，逐个串行执行")
         self.btn_sign_all.clicked.connect(self.on_all_sign_clicked)
         side.addWidget(self.btn_sign_all)
-
-        divider = QFrame()
-        divider.setObjectName("sideDivider")
-        divider.setFixedHeight(1)
-        side.addWidget(divider)
-
-        note = QLabel("定时任务 ｜ 后台托盘")
-        note.setObjectName("sideNote")
-        side.addWidget(note)
-        self.version_chip = QPushButton("")
-        self.version_chip.setObjectName("versionChip")
-        self.version_chip.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.version_chip.setToolTip("点击回到首页查看版本检测与更新")
-        self.version_chip.clicked.connect(self._on_version_chip_clicked)
-        side.addWidget(self.version_chip)
 
         root.addWidget(sidebar)
         root.addWidget(self.stack, 1)
@@ -273,58 +275,31 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 版本更新
     def _refresh_version_chip(self) -> None:
-        m = self.update_manager
-        chip = getattr(self, "version_chip", None)
-        if chip is None:
-            return
-        if m.available():
-            latest = m.latest_version()
-            chip.setText(f"V{APP_VERSION}  •  发现新版本 V{latest}")
-            chip.setProperty("update", "true")
-            chip.setToolTip(f"发现新版本 V{latest}，点击查看并立即更新")
-        else:
-            chip.setText(f"自动签到助手 V{APP_VERSION}")
-            chip.setProperty("update", "false")
-            tip = "点击回到首页检查版本更新"
-            if m.error:
-                tip = f"检查更新失败：{m.error}（点击回首页重试）"
-            elif m.checked and m.info:
-                tip = f"当前已是最新版本 V{APP_VERSION}（点击回首页重新检查）"
-            chip.setToolTip(tip)
-        chip.style().unpolish(chip)
-        chip.style().polish(chip)
+        manager = self.update_manager
+        available = manager.available()
+        self.version_chip.setText(f"v{APP_VERSION}  •" if available else f"v{APP_VERSION}")
+        self.version_chip.setProperty("update", "true" if available else "false")
+        tip = f"发现新版本 v{manager.latest_version()}" if available else "检查更新与查看发布"
+        self.version_chip.setToolTip(tip)
+        self.version_chip.setAccessibleDescription(tip)
+        repolish(self.version_chip)
 
     def _on_version_chip_clicked(self) -> None:
-        self.navigate_to("home")
-        m = self.update_manager
-        if not m.checking and not m.checked and not m.downloading:
-            m.check()
+        self.version_popover.open()
 
     def _on_update_state(self) -> None:
-        m = self.update_manager
+        manager = self.update_manager
         self._refresh_version_chip()
-        if self.update_dialog is not None:
-            self.update_dialog.refresh()
         if (
-            m.available()
-            and not m.checking
-            and not m.downloading
+            not self.isVisible()
+            and manager.available()
+            and not manager.checking
+            and not manager.downloading
             and not self._update_prompted
             and not self._quitting
         ):
             self._update_prompted = True
-            if self.isVisible():
-                self.open_update_dialog()
-            else:
-                self._notify(
-                    "发现新版本",
-                    f"最新版本 V{m.latest_version()}，打开主界面→首页即可一键更新",
-                )
-
-    def open_update_dialog(self) -> None:
-        if self.update_dialog is None:
-            self.update_dialog = UpdateDialog(self.update_manager, self)
-        self.update_dialog.show_and_check()
+            self._notify("发现新版本", f"点击侧栏顶部版本号更新至 v{manager.latest_version()}")
 
     def _auto_sign_on_start(self) -> None:
         started, _msg = self.scheduler.run_quick_all(

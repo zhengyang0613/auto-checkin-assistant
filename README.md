@@ -3,13 +3,13 @@
 > 原程序：`自动签到助手V1.2.exe`（Qt 6 + WebView2 单文件桌面程序，内部名 CheckinAssistant 1.2.0）的源码级复刻。
 > 本仓库用 **Python + PySide6（Qt 6）+ QtWebEngine** 重写宿主，**原版 5 段核心 JS 模板、QSS 样式表、界面文案原样保留**，功能与界面尽量做到 1:1。
 
-![status](https://img.shields.io/badge/version-1.4.0-2563EB) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows-lightgrey)
+![status](https://img.shields.io/badge/version-1.4.1-2563EB) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 
 ![主界面](docs/screenshot-main.png)
 
 ## 📥 下载安装（Windows 一键安装包）
 
-**➡️ [点这里下载最新版安装包 CheckinAssistant-V1.4.0-Windows-x64-Setup.exe](https://github.com/zhengyang0613/auto-checkin-assistant/releases/latest)**（打开 Releases 页面，在 Assets 里点一下即可下载）
+**➡️ [下载最新版 Windows x64 安装包](https://github.com/zhengyang0613/auto-checkin-assistant/releases/latest)**（打开 Releases 页面，在 Assets 里点一下即可下载）
 
 - 默认安装到 `D://CheckinAssistant`（没有 D 盘的电脑回落到系统程序目录），不占用 C 盘
 - 安装向导里可勾选「创建桌面快捷方式」（默认已勾选），装完即可双击使用
@@ -22,17 +22,21 @@
 
 安装 v1.3.2 之后，**以后有新版本不用再手动下载安装包**：
 
-- 程序启动时自动检查 GitHub 最新 Release（可在「首页 → 版本与更新」关闭该开关）
-- 发现新版本：**首页「版本与更新」卡片**显示「发现新版本 Vx」（左下角版本号同步变成黄色徽标），并自动弹出更新面板
-- 更新面板 / 首页卡片都有「当前版本 / 最新版本 / 立即更新 / 查看更新日志」：点 **「立即更新」** 即可：下载安装包（约 108 MB，落盘到 `data/updates/`）→ 校验大小与 SHA256 → 程序自动退出 → 静默覆盖安装到原目录 → 自动重启新版本，**账号、配置、签到记录、浏览器登录态全部保留**
+- 程序启动时自动检查 GitHub 最新 Release（可点侧栏顶部版本号关闭「启动时检查更新」）
+- 发现新版本：侧栏顶部的版本号会变成黄色。点击版本号展开更新操作，当前页面继续保留
+- 版本浮层显示版本状态和发布入口：点 **「立即更新」** 即可：下载安装包（约 108 MB，落盘到 `data/updates/`）→ 校验大小与 SHA256 → 程序自动退出 → 静默覆盖安装到原目录 → 自动重启新版本，**账号、配置、签到记录、浏览器登录态全部保留**
 - 「查看更新日志」直接打开对应 Release 页面；「检查更新」可随时重新检查
 - 安装版支持原地覆盖更新；源码运行（`python main.py`）模式下按钮会变成「打开发布页下载」
 
+### v1.4.1 版本回退
+
+点击侧栏顶部版本号，再展开「版本回退」。从列表选择历史版本，点击「回退并重启」。列表只显示 v1.4.0 起、低于当前版本、且提供可校验 Windows 安装包的正式发布。v1.4.0 是第一个支持当前计划任务格式的版本。
+
+回退在现有安装目录执行，继续使用原数据目录。覆盖前会把账号记录、加密登录快照、任务、运行记录和配置备份到数据目录下的 `rollback-backups/`。签到任务执行期间可以查看历史版本，任务结束后再执行回退。
+
 ### 🆕 v1.4.0 新增：首页 · 定时任务 · 运行日志
 
-![首页](docs/screenshot-home.png)
-
-- **首页**（默认启动页）：顶部「版本与更新」卡片——当前版本大字、最新版本与发布时间/大小、状态徽标（已是最新 / 发现新版本 / 检查失败）、「检查更新 / 立即更新 / 查看更新日志」、下载进度条与「启动时自动检查」开关；下方「站点概览」列出每个站点的已登录账号数与今日签到状态（可「去查看」直达站点页、「一键签到已登录账号」），以及「任务与日志」概览。
+- **首页**（默认启动页）：「站点概览」列出每个站点的已登录账号数与今日签到状态（可「去查看」直达站点页、「一键签到已登录账号」），以及「任务与日志」概览。
 - **定时任务**：计划任务列表（名称 / 类型 / 应用 / 执行条件 / 启用开关 / 运行·编辑·删除），支持按名称搜索和「全部 / 已启用 / 已停用」筛选，右上角「＋ 新建任务」。新建/编辑弹窗可选目标（某一站点，或「全部站点（一键签到已登录账号）」）、执行频率（每天 / 每周多选周一~周日 / 每月 1-31 多日期）、执行时间 HH:mm，并实时预览「执行条件 + 下次执行时间」。
 - **运行日志**：计划触发 / 手动运行 / 开机签到每次执行都会生成一条记录（应用·任务 / 开始时间 / 触发方式 `[计划]…` `[手动]` `[开机]` / 运行结果 / 查看），支持搜索、按结果筛选、运行详情（各站点明细、耗时、错误信息、重新运行）、「运行错误处理」（失败统计、失败自动重试开关、重试最近失败任务）与清空日志，最多保留 500 条。
 
@@ -40,7 +44,7 @@
 
 ![运行日志](docs/screenshot-runlogs.png)
 
-> 版本检测已从「设置」移到「首页」；原「设置 → 每日定时」升级为独立的「定时任务」页（升级后首次启动会自动把旧配置里已启用的每日定时导入为计划任务）。计划任务在软件运行时（含最小化到托盘）生效；同一时间只执行一个任务，错过的时间点不补跑。
+> 版本检测集中在侧栏顶部的版本号浮层；原「设置 → 每日定时」升级为独立的「定时任务」页（升级后首次启动会自动把旧配置里已启用的每日定时导入为计划任务）。计划任务在软件运行时（含最小化到托盘）生效；同一时间只执行一个任务，错过的时间点不补跑。
 
 ---
 
@@ -69,10 +73,10 @@
 - 托盘常驻、关闭到托盘、启动最小化到托盘、登录 Windows 后自动启动
 - 全局「一键签到已登录账号」（逐站点串行执行，并记入运行日志）
 - 运行日志：记录每次计划 / 手动 / 开机执行结果，可查看各站点明细、搜索筛选、重新运行、清空
-- 首页：版本检测与一键更新卡片 + 站点概览 + 任务/日志概览
+- 首页：站点概览、任务和运行日志入口
 - 设置页：常规开关自动保存、请求超时 5～60 秒、数据目录迁移、配置备份 / 恢复、恢复默认
 - 单实例互斥锁（`CheckinAssistant.lock`）、`webview-debug.log` 调试日志
-- **版本检测与在线更新**：启动自动检查 GitHub Release；首页「版本与更新」卡片（或点击侧边栏版本号回首页）手动检查；发现新版本可一键下载、静默覆盖安装并自动重启
+- **版本检测与在线更新**：启动自动检查 GitHub Release；点击侧栏顶部版本号手动检查；发现新版本可一键下载、静默覆盖安装并自动重启
 
 ---
 
@@ -106,7 +110,7 @@ python -m venv .venv
 
 1. 左侧选站点 → 点「添加账号 / 登录账号」→ 在内嵌浏览器中扫码 / 验证码 / 密码登录 → 登录成功自动保存并关闭窗口
 2. 点「刷新 / 查询」看状态 → 点「一键签到 / 自动任务 / 派猫猫旅行 / 领成长奖励」执行
-3. 「定时任务」页规划每天 / 每周 / 每月的自动签到并启停或立即运行；「运行日志」页查看每次执行结果与失败详情；「首页」检查版本更新
+3. 「定时任务」页规划每天 / 每周 / 每月的自动签到并启停或立即运行；「运行日志」页查看每次执行结果与失败详情；点击侧栏顶部版本号检查更新
 4. 「设置」里可开启：开机自动签到、失败自动重试、托盘提醒、默认打开页面、超时时间
 5. 关闭窗口默认最小化到托盘，右键托盘图标可退出
 
@@ -129,7 +133,7 @@ auto-checkin-assistant-v1.2/
 │  ├─ scheduler.py                计划任务调度（到点触发 / 串行执行）+ 失败重试巡检 + 运行记录
 │  ├─ tasks.py                    计划任务模型：每天 / 每周 / 每月规则、描述、下次执行时间、tasks.json 存储
 │  ├─ history.py                  运行日志存储 run_history.json、时间/耗时格式化
-│  ├─ home_page.py                首页：版本检测与更新卡片、站点概览
+│  ├─ home_page.py                首页：站点与任务概览
 │  ├─ tasks_page.py               定时任务页：计划任务列表、新建/编辑弹窗、启停开关、立即运行
 │  ├─ runlogs_page.py             运行日志页：记录列表、筛选搜索、详情弹窗、运行错误处理
 │  ├─ theme.py                    Fusion + theme.qss + 字体 + 程序图标
@@ -139,7 +143,8 @@ auto-checkin-assistant-v1.2/
 │  ├─ web.py                      QtWebEngine 封装：Profile、Cookie 采集、登录窗口、后台 JS 任务队列
 │  ├─ widgets.py                  卡片 / 按钮 / 小节标题等组件
 │  ├─ pages.py                    SettingsTab（设置页）、GuidePage（使用说明）
-│  ├─ updater.py                  版本检测 / 下载安装包 / 静默覆盖安装并重启 / 更新面板 UpdateDialog
+│  ├─ updater.py                  版本检测 / 下载安装包 / 静默覆盖安装并重启
+│  ├─ version_popover.py          侧栏版本号浮层
 │  ├─ autostart.py                HKCU Run 开机自启
 │  ├─ js_templates.py             JS 模板读取与 __MODE__ 等占位符替换
 │  ├─ plugins/
@@ -161,7 +166,7 @@ auto-checkin-assistant-v1.2/
 └─ docs/
    ├─ 逆向还原说明.txt             逆向报告（类清单、配置键、API 端点）
    ├─ screenshot-main.png          主界面截图（首页）
-   ├─ screenshot-home.png          首页：版本与更新 + 站点概览
+   ├─ screenshot-home.png          旧版首页截图
    ├─ screenshot-tasks.png         定时任务页
    ├─ screenshot-runlogs.png       运行日志页
    ├─ screenshot-update.png        更新面板
@@ -241,7 +246,7 @@ data/
 ## 七、打包为 exe / 安装包
 
 - `build.bat`：PyInstaller `--onedir --windowed` 打包 + `scripts/trim_dist.py` 裁剪未使用资源（调试版 WebEngine 资源、多余语言包等，约省 150 MB），产物在 `dist\CheckinAssistant\CheckinAssistant.exe`
-- `build_installer.bat`：在 `build.bat` 基础上调用 Inno Setup 7 的 `ISCC.exe` 编译 `installer.iss`，生成单文件安装包 `release\CheckinAssistant-V1.4.0-Windows-x64-Setup.exe`（默认装到 D 盘、可选桌面快捷方式、带卸载程序）。本机 Inno Setup 可放 `D://toolcache//InnoSetup` 或设置环境变量 `ISCC`
+- `build_installer.bat`：在 `build.bat` 基础上调用 Inno Setup 7 的 `ISCC.exe` 编译 `installer.iss`，生成单文件安装包 `release\CheckinAssistant-V1.4.1-Windows-x64-Setup.exe`（默认装到 D 盘、可选桌面快捷方式、带卸载程序）。本机 Inno Setup 可放 `D://toolcache//InnoSetup` 或设置环境变量 `ISCC`
 - 发布包自检：`CheckinAssistant.exe --selftest-web` 会在后台加载 workbuddy.cn 执行原版 JS 模板，结果写入 `data\selftest.log`，用于验证打包后的 QtWebEngine 资源完整
 - 更新链路自检：`CheckinAssistant.exe --selftest-update --apply` 会查询更新源（可用环境变量 `CHECKIN_UPDATE_FEED` 指向本地模拟源）、下载安装包并拉起静默覆盖安装，结果写入 `data\selftest_update.log`
 
