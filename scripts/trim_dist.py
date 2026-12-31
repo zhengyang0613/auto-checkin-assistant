@@ -49,7 +49,7 @@ def main(dist_root: Path) -> int:
     root = Path(dist_root) / "CheckinAssistant"
     internal = root / "_internal"
     if not internal.exists():
-        print(f"未找到打包目录：{internal}")
+        print(f"[trim] build directory not found: {internal}")
         return 1
     before = dir_size(root)
     ps = internal / "PySide6"
@@ -90,7 +90,10 @@ def main(dist_root: Path) -> int:
             remove_path(f)
 
     after = dir_size(root)
-    print(f"裁剪完成：{before / 1048576:.1f} MB -> {after / 1048576:.1f} MB（减少 {(before - after) / 1048576:.1f} MB）")
+    print(
+        f"[trim] done: {before / 1048576:.1f} MB -> {after / 1048576:.1f} MB "
+        f"(saved {(before - after) / 1048576:.1f} MB)"
+    )
     return 0
 
 
