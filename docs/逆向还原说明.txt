@@ -1,0 +1,136 @@
+自动签到助手 V1.2（CheckinAssistant 1.2.0）逆向还原说明
+============================================================
+来源文件：C:\Users\Administrator\xwechat_files\wxid_gywluu45ae5322_a1fa\msg\file\2026-12\自动签到助手V1.2.exe
+文件大小：33,949,184 字节（PE32+ / AMD64）
+构建技术：Qt 6（Qt6Core/Gui/Network/Svg/Widgets）+ MinGW-w64 GCC（libgcc_s_seh-1.dll、libstdc++-6.dll）
+          + Microsoft Edge WebView2（WebView2Loader.dll）+ Fusion 风格 + Microsoft YaHei 字体
+打包方式：单文件 exe，内嵌 Qt 插件、WebView2 引导程序、QSS 样式表与 5 段 JS 脚本模板。
+          未使用 PyInstaller / Electron / NSIS 安装器。
+
+一、能还原到什么程度
+------------------------------------------------------------
+1) 5 段核心 JS 业务逻辑：100% 原样还原（明文 UTF-8 内嵌在 exe 中，共 37,136 字节 / 721 行），
+   见 01~05 号 .js 文件。这是整个程序真正干活的灵魂。
+2) Qt 界面样式表 QSS：100% 原样还原，见 theme.qss（8,592 字符）。
+3) UI 文案 / 提示语 / 使用说明：520 条中文字符串，见 ui_strings.txt。
+4) C++ 宿主源码：不可原样还原（已编译为 x64 机器码）。但通过符号表还原出 33 个自研类名、
+   关键方法、配置键、数据文件名与调用关系，见下方。要 1:1 复刻 C++ 需用 IDA/Ghidra 反编译，
+   通常没必要——用 WebView2/Playwright 承载上述 JS 即可等价实现。
+
+二、C++ 宿主类清单（从符号表提取）
+------------------------------------------------------------
+主框架：
+  MainWindow             主窗口、侧边导航、托盘、一键签到、定时调度接线
+  PluginManager          插件注册与管理
+  CheckinTab             单站点签到页（查询/签到/取消/退出/定时/记录/状态刷新）
+  SettingsTab / Settings 设置页与配置读写
+  Theme                  QSS 与字体/配色应用（主色 #2563EB）
+  Scheduler              每日定时触发、开机自启、后台托盘运行
+  NetworkClient          网络请求
+  RetryPolicy            失败重试策略（每 30 分钟重试，429/502/503/504/timeout/network 可重试）
+  WebPageInfo / WebLoginConfig / WebLoginCookie / AccessibleCookieJar
+                         WebView2 登录态与 Cookie 管理
+
+插件（站点）：
+  WorkBuddyPlugin          WorkBuddy / CodeBuddy「Buddy 加油站」每日签到（www.codebuddy.cn）
+  WorkBuddyTravelPlugin    派猫猫旅行（www.workbuddy.cn）
+  WorkBuddyAccountsTab     WorkBuddy 多账号签到（签到 + 旅行 + 成长奖励）
+  MultiAccountTab          通用多账号签到页（豆包、Trae CN）
+  BaiduTiebaPlugin         百度贴吧一键签到（BDUSS / tbs）
+  Pojie52Plugin            吾爱破解每日签到红包（www.52pojie.cn/home.php?mod=task）
+  Navigator2345Plugin      2345 每日签到（jifen.2345.com）
+  AccountRow / WorkBuddyAccount / ReorderTableWidget / ReorderListWidget
+                           多账号表格、拖拽排序、行高自适应
+  EmptyOverlay / TableHeightFitter / ReflowGrid / WrapRow / Aes128  界面辅助与凭据加密
+
+WebView2 封装：
+  WebLoginDialog   内嵌浏览器登录窗口，轮询 Cookie / 页面信息，支持兼容模式与自动安装 WebView2 Runtime
+  WebTaskDialog    在已登录页面上下文异步执行 JS 任务（window.__wvTask 轮询结果）
+  wv2::*           WebView2 COM 封装（55 个方法）
+
+三、站点 ID 与数据文件
+------------------------------------------------------------
+插件 ID：workbuddy / wbtravel / tieba / pojie52 / nav2345 / doubao / traecn
+数据目录：可迁移（dataDir 配置项），迁移时递归复制资料与浏览器状态，原配置备份为 config.ini.before-import.bak
+文件：
+  config.ini                           主配置
+  CheckinAssistant-config-%1.ini       单账号/站点配置
+  cookies.dat                          Cookie / 登录态（DPAPI 加密）
+  CheckinAssistant.lock                单实例互斥锁
+  webview-debug.log                    WebView2 调试日志（.old 轮转）
+  CheckinAssistantWebView2Setup_%1.exe 自动下载的 WebView2 运行时安装包（: /tools/WebView2Setup.exe）
+
+配置键（从字符串表）：
+  dataDir / timeout / enabled / accounts / account / session / extra / token / tokenkey= / tokenraw=
+  loggedin=1 / username= / lastSignOk / lastSignDate / retryCount / nextRetryAtMs /
+  autoRetry / retryError / retryDate / lastRefreshTime / theme / pluginId / site=jifen / BDUSS
+  定时任务：执行时间 HH:mm，每天一次；开机自启：登录 Windows 后自动运行并后台托盘签到。
+
+四、核心 API 端点（来自 5 段 JS）
+------------------------------------------------------------
+WorkBuddy / CodeBuddy（www.codebuddy.cn，MODE=sign/all/refresh/login）：
+  GET  /console/account
+  POST /billing/meter/checkin-activity-status   （或 /v2/... 兜底）
+  POST /billing/meter/get-user-resource-summary （或 /v2/billing/meter/get-resource-point-summary）
+  GET  /activity/growth/streak
+  GET  /v2/activity/growth/tasks
+  GET  /activity/growth/buddy/travel/status
+  POST /billing/meter/daily-checkin             （或 /v2/...）
+  POST /activity/growth/buddy/travel/claim
+  GET  /activity/growth/buddy/travel/config
+  POST /activity/growth/buddy/travel/depart     { location_id }
+  POST /activity/growth/tasks/{task_code}/claim {}
+
+WorkBuddy 成长计划 / 猫猫旅行（www.workbuddy.cn，MODE=login/sign/query）：
+  GET  /activity/growth/buddy/travel/status
+  GET  /activity/growth/buddy/travel/config
+  POST /activity/growth/buddy/travel/claim
+  POST /activity/growth/buddy/travel/depart
+  GET  /console/account
+
+旧版 Token 签到（codebuddy.cn，占位符模板）：
+  POST /v2/billing/meter/checkin-activity-status
+  POST /v2/billing/meter/daily-checkin
+  JWT 从 localStorage 扫描，Authorization: Bearer <token>
+
+豆包（www.doubao.com，MODE=login/sign/refresh，所有请求附加 version_code=20800... 查询串）：
+  POST /alice/profile/self_brief
+  POST /alice/profile/self
+  POST /alice/user/get_account_info
+  POST /alice/ug/campaign/v3/detail/           { campaign_group_code: pc_incentive_task_mvp_v3|v2|v1 }
+  POST /alice/ug/campaign/landing/checkin      { scene: <groupCode> }
+
+Trae CN（www.trae.cn，API=https://api.trae.cn）：
+  POST /cloudide/api/v3/common/GetUserToken    -> JWT Token
+  POST /cloudide/api/v3/trae/CheckLogin
+  POST /cloudide/api/v3/trae/GetUserInfo       头 x-cloudide-token
+  （www.trae.cn 无 /cloudide/api/... 接口，必须打 api.trae.cn）
+
+五、登录态与执行机制
+------------------------------------------------------------
+1. 每个账号独立 WebView2 用户数据目录（Profile），支持微信扫码 / 手机验证码 / QQ / 邮箱登录。
+2. 登录成功后抓取 Cookie（含 loggedin=1）与 localStorage 令牌，用 Windows DPAPI 加密落盘。
+3. 执行任务时打开对应站点首页（沿用已保存 Profile），在页面上下文注入：
+   Promise.resolve((<JS 模板>)()).then(r => window.__wvTask = {id, done:true, ok:true, result: r})
+   宿主轮询 window.__wvTask，拿到 JSON 字符串后解析展示。
+4. 因为 fetch 带 credentials:'include' 且同源，直接复用浏览器登录态，无需模拟签名或抓包。
+5. 失败重试：429/502/503/504/timeout/network/fetch failed 等可重试，每 30 分钟一次；
+   401/403/invalid_token/登录态已失效 -> 标记 authExpired，提示重新登录。
+
+六、自己做的最快路线
+------------------------------------------------------------
+方案 A（推荐，最快）：Python + Playwright(持久化 Chrome Profile)
+  - 用 launch_persistent_context(profile_dir, executable_path=系统Chrome, headless=False) 让用户扫码登录一次
+  - 登录态自动保存在 D 盘 Profile，无需自己实现 DPAPI 加密
+  - 在对应站点页面 page.evaluate(读取 01~05 号 .js 内容，替换 __MODE__ 等占位符) 直接拿到 JSON
+  - 定时用 APScheduler 或系统计划任务每日触发；多账号就是多个 profile_dir
+  - 贴吧/吾爱破解/2345 需要另外的 HTTP 逻辑（BDUSS+sign、表单任务、jifen.2345.com）
+
+方案 B（1:1 复刻桌面软件）：Qt 6 + WebView2
+  - 按上方类清单搭建 MainWindow / PluginManager / CheckinTab / SettingsTab / Scheduler
+  - 用 theme.qss 做界面，ui_strings.txt 做文案
+  - WebTaskDialog 负责注入 01~05 号 JS 并轮询 window.__wvTask
+  - 凭据用 Windows DPAPI（CryptProtectData/CryptUnprotectData）加密存 cookies.dat
+
+合规提醒：这些接口均为各站点前端活动接口，仅用于本人账号每日签到；请控制频率、不要并发压测，
+         遵守各平台服务条款，避免触发风控。

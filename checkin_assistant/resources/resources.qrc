@@ -1,0 +1,7 @@
+<!DOCTYPE RCC><RCC version="1.0">
+<qresource prefix="/icons">
+    <file alias="arrow-up.svg">icons/arrow-up.svg</file>
+    <file alias="arrow-down.svg">icons/arrow-down.svg</file>
+    <file alias="check.svg">icons/check.svg</file>
+</qresource>
+</RCC>
