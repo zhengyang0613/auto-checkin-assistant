@@ -446,8 +446,28 @@ _LOGIN_HINTS = {
     "tieba": "请在下方网页中登录百度账号（支持账号密码或扫码）。登录成功后程序会自动校验并保存登录状态。",
     "pojie52": "请在下方网页中登录吾爱破解账号（支持用户名密码、安全提问）。登录成功后程序会自动保存登录状态。",
     "nav2345": "请在下方网页中登录 2345 账号（支持手机号验证码、密码）。登录成功后程序会自动保存登录状态。",
-    "v2free": "请在上方页面登录 V2free 账号（邮箱 + 密码，可填两步验证码）。登录成功后程序会自动保存登录状态，下次启动无需重新登录。",
+    "v2free": "请在上方页面登录 V2free 账号（邮箱 + 密码，可填两步验证码）。程序会自动勾选页面隐藏的「记住我」，"
+              "登录态可保持约 7 天，无需每天重登。",
 }
+
+# 自动勾选登录页的「记住我 / 保持登录」：
+# V2free（SSPanel）把「记住我」复选框用 display:none 藏起来了，不勾选时后台只发短效 Cookie
+# （旧版 SSPanel 1 天，新版 1 小时）；勾选后后台按 rememberMeDuration 发放（默认 7 天）。
+# 其它站点若有同名复选框一并勾上，也能延长登录态。
+_REMEMBER_JS = """(function(){
+  try{
+    var el = document.getElementById('remember_me') ||
+             document.querySelector('input[name="remember_me"][type="checkbox"]') ||
+             document.querySelector('input[name="remember_me"]');
+    if (!el) return 'none';
+    if (!el.checked) {
+      el.checked = true;
+      try { el.dispatchEvent(new Event('change', {bubbles: true})); } catch(e){}
+      try { el.dispatchEvent(new Event('input', {bubbles: true})); } catch(e){}
+    }
+    return el.checked ? 'checked' : 'unchecked';
+  }catch(e){ return 'err:' + e; }
+})()"""
 
 
 def _parse_probe(site: str, data: dict) -> tuple[bool, dict]:
@@ -583,6 +603,30 @@ class WebLoginDialog(QDialog):
         self._ready_timer.stop()
         if not self._accepted:
             self.status.setText("请在上方页面完成登录，登录成功后会自动继续")
+        self._auto_remember()
+
+    def _auto_remember(self) -> None:
+        """自动勾选登录页的「记住我」复选框（V2free 把它藏在 display:none 里）."""
+        if self._accepted or self.view is None:
+            return
+
+        def on_result(raw) -> None:
+            text = str(raw or "")
+            if text == "checked":
+                if not getattr(self, "_remember_logged", False):
+                    self._remember_logged = True
+                    debug_log(f"Dialog[{self.site}]: remember_me auto-checked")
+            elif text == "unchecked":
+                if not getattr(self, "_remember_warned", False):
+                    self._remember_warned = True
+                    debug_log(f"Dialog[{self.site}]: remember_me still unchecked")
+            elif text.startswith("err"):
+                debug_log(f"Dialog[{self.site}]: remember_me error {text}")
+
+        try:
+            self.view.page().runJavaScript(_REMEMBER_JS, on_result)
+        except Exception:
+            pass
 
     def _check_page_ready(self) -> None:
         if self._accepted or self._loaded or self.view is None:
@@ -678,6 +722,29 @@ class WebLoginDialog(QDialog):
         # 保存 Cookie 快照（DPAPI 加密落盘）
         try:
             runtime.vault().save(self.site, self.acc_id, self.collector.snapshot())
+        except Exception:
+            pass
+        # 记录 Cookie 有效期，便于排查登录态能保持多久
+        try:
+            exp_parts = []
+            for name, ck in self.collector.cookies.items():
+                try:
+                    exp = ck.expirationDate()
+                    if exp is not None and exp.isValid():
+                        exp_parts.append(f"{name}@{exp.toString('MM-dd HH:mm')}")
+                except Exception:
+                    continue
+            if exp_parts:
+                debug_log(f"Dialog[{self.site}]: cookie expiries " + ", ".join(exp_parts[:12]))
+            expire_in_raw = self.collector.value("expire_in")
+            if expire_in_raw and expire_in_raw.isdigit():
+                exp_ts = int(expire_in_raw)
+                exp_text = datetime.fromtimestamp(exp_ts).strftime("%Y-%m-%d %H:%M:%S")
+                remain_h = (exp_ts - time.time()) / 3600
+                debug_log(
+                    f"Dialog[{self.site}]: expire_in={exp_text}"
+                    f"（约 {remain_h:.1f} 小时后过期，{remain_h / 24:.1f} 天）"
+                )
         except Exception:
             pass
         self.status.setText("登录成功，正在保存登录状态...")

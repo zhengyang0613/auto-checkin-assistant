@@ -3,7 +3,10 @@
 签到接口按站点实际行为重建：
   POST /user/checkin  → JSON { ret, msg, unflowtraffic, traffic, trafficInfo }
   GET  /user          → 用户中心页（读取“上次签到 / 剩余流量 / 已签到”状态；未登录 302 到 /auth/login）
-登录通过内嵌浏览器完成（支持邮箱密码 / 两步验证码），登录态保存在独立 Profile。
+登录通过内嵌浏览器完成（支持邮箱密码 / 两步验证码）：
+  - 登录弹窗会自动勾选页面隐藏的「记住我」（remember_me），否则后台只发短效 Cookie（1 小时 ~ 1 天）
+  - 站点在 Cloudflare 后面，签到偶发 503 / 人机验证 HTML：模板返回 challenge=true 时
+    本插件等待几秒后重新导航 /user 再试（最多 2 次），避免直接报「HTTP 503」
 模板：soxo.js（MODE = login / query / sign）
 """
 
@@ -11,13 +14,16 @@ from __future__ import annotations
 
 import json
 
+from PySide6.QtCore import QTimer
+
 from .. import runtime
 from ..js_templates import render
 from ..store import today_text
-from ..web import BrowserTask, BrowserTaskManager
+from ..web import BrowserTask, BrowserTaskManager, debug_log
 from .single import SinglePageBase
 
 _USER_URL = "https://w1.soxo.top/user"
+_MAX_CHALLENGE_RETRIES = 2
 
 
 def _clean(text: str) -> str:
@@ -31,10 +37,11 @@ class V2freePage(SinglePageBase):
     info_text = (
         "登录 V2free（SSPanel）账号后，程序会打开用户中心读取今日签到状态；"
         "未签到时自动调用 /user/checkin 领取每日流量奖励。"
+        "登录时程序会自动勾选页面隐藏的「记住我」，让登录态保持更久（约 7 天）。"
     )
     login_hint = (
-        "请在上方页面登录 V2free 账号（邮箱 + 密码，可填两步验证码）。登录成功后程序会自动保存登录状态，"
-        "下次启动无需重新登录。"
+        "请在上方页面登录 V2free 账号（邮箱 + 密码，可填两步验证码）。"
+        "程序会自动勾选被页面隐藏的「记住我」，登录态可保持约 7 天，无需每天重登。"
     )
     login_label = "登录 V2free 账号"
     query_label = "查询状态"
@@ -50,9 +57,38 @@ class V2freePage(SinglePageBase):
     )
 
     def _execute(self, key: str, acc: dict) -> None:
+        self._run_key = key
+        self._run_attempt = 0
+        self._submit_attempt(key)
+
+    def _submit_attempt(self, key: str) -> None:
         expr = render("soxo.js", key)
 
         def on_result(ok: bool, text: str) -> None:
+            data = None
+            if ok:
+                try:
+                    data = json.loads(text)
+                except Exception:
+                    data = None
+            # 站点在 Cloudflare 后面：503 / 人机验证页 → 等几秒重新导航 /user 再试
+            if (
+                ok
+                and isinstance(data, dict)
+                and data.get("challenge")
+                and self._run_attempt < _MAX_CHALLENGE_RETRIES
+            ):
+                self._run_attempt += 1
+                delay_ms = 5000 if self._run_attempt == 1 else 12000
+                debug_log(
+                    f"V2free: 站点返回 503/Cloudflare 验证，{delay_ms // 1000}s 后第 "
+                    f"{self._run_attempt} 次重试（{key}）"
+                )
+                self.set_message(
+                    f"站点返回 503 人机验证，{delay_ms // 1000} 秒后自动重试（第 {self._run_attempt} 次）..."
+                )
+                QTimer.singleShot(delay_ms, lambda: self._submit_attempt(key))
+                return
             self._finish(self._apply(key, ok, text))
 
         BrowserTaskManager.instance().submit(BrowserTask(
@@ -69,6 +105,12 @@ class V2freePage(SinglePageBase):
             return {"status": "fail", "message": "返回数据异常，请稍后重试"}
         if data.get("authExpired"):
             return {"status": "expired", "message": "登录已失效，请重新登录", "login_expired": True}
+        if data.get("challenge"):
+            return {
+                "status": "fail",
+                "message": "V2free 返回 503 / 人机验证（Cloudflare），自动重试后仍未通过；"
+                           "请稍后手动点一次「一键签到」，仍失败请重新登录 V2free 账号",
+            }
         if data.get("error"):
             return {"status": "fail", "message": str(data.get("error"))}
 

@@ -3,7 +3,7 @@
 ; 产物：release\自动签到助手V1.2-Windows-x64-安装包.exe
 
 #define MyAppName "自动签到助手"
-#define MyAppVersion "1.4.1"
+#define MyAppVersion "1.4.2"
 #define MyAppPublisher "zhengyang0613"
 #define MyAppURL "https://github.com/zhengyang0613/auto-checkin-assistant"
 #define MyAppExeName "CheckinAssistant.exe"
@@ -22,7 +22,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=release
-OutputBaseFilename=CheckinAssistant-V1.4.1-Windows-x64-Setup
+OutputBaseFilename=CheckinAssistant-V1.4.2-Windows-x64-Setup
 SetupIconFile=assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max

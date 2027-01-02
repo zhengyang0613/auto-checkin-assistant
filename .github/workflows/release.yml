@@ -65,6 +65,7 @@ jobs:
             - 安装包内置 Python、PySide6、QtWebEngine 全部依赖，目标电脑无需安装 Python
             - 点击侧栏顶部版本号即可检查更新、查看发布记录或展开「版本回退」
             - 回退仅列出兼容现有任务格式的历史安装包，覆盖安装前会备份账号、任务和配置
+            - v1.4.2 修复 V2free：登录页自动勾选被隐藏的「记住我」（登录态约 7 天，不再隔天失效）；签到遇 503 / 人机验证自动重试；修正「主套餐剩余」流量解析
 
             使用说明与源码结构见 [README](https://github.com/zhengyang0613/auto-checkin-assistant/blob/main/README.md)
           files: release/CheckinAssistant-*-Windows-x64-Setup.exe

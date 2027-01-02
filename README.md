@@ -3,7 +3,7 @@
 > 原程序：`自动签到助手V1.2.exe`（Qt 6 + WebView2 单文件桌面程序，内部名 CheckinAssistant 1.2.0）的源码级复刻。
 > 本仓库用 **Python + PySide6（Qt 6）+ QtWebEngine** 重写宿主，**原版 5 段核心 JS 模板、QSS 样式表、界面文案原样保留**，功能与界面尽量做到 1:1。
 
-![status](https://img.shields.io/badge/version-1.4.1-2563EB) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows-lightgrey)
+![status](https://img.shields.io/badge/version-1.4.2-2563EB) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 
 ![主界面](docs/screenshot-main.png)
 
@@ -59,7 +59,7 @@
 | **百度贴吧签到** | 读取关注贴吧列表，只签未签到的贴吧；支持网页登录抓 BDUSS 或手动输入 BDUSS | 按原版端点用 `requests` 实现 |
 | **吾爱破解签到** | 「每日签到红包」任务申请 + 核对完成日期 | 重建 JS 模板（Discuz 任务页流程） |
 | **2345 每日签到** | 读取签到状态、点击签到、连续签到天数 | 重建 JS 模板（页面 DOM 流程，尽力还原） |
-| **V2free 每日签到** | w1.soxo.top（SSPanel）每日签到领取流量：读取上次签到/剩余流量，`POST /user/checkin` | 重建 JS 模板（`soxo.js`） |
+| **V2free 每日签到** | w1.soxo.top（SSPanel）每日签到领取流量：读取上次签到/主套餐剩余流量，`POST /user/checkin`；自动勾选隐藏的「记住我」保持登录态，503/人机验证自动重试 | 重建 JS 模板（`soxo.js`） |
 
 外加原版完整宿主功能：
 
@@ -197,6 +197,7 @@ auto-checkin-assistant-v1.2/
 - **百度贴吧**：按原版端点（`/dc/common/tbs`、`/mo/q/newmoindex`、`/sign/add`）用 `requests` 实现，支持网页登录抓 BDUSS 与手动输入 BDUSS。
 - **V2free 每日签到**（`soxo.js`）：新站点（v1.3.0 新增），按 SSPanel 面板行为实现：内嵌浏览器登录后，`POST /user/checkin` 签到（返回 `ret/msg/traffic`），通过 `/user` 页面文案解析「上次签到 / 剩余流量 / 已签到」。
 - **v1.3.1 修复**：V2free 页面里的 Google 翻译挂件、Cloudflare 统计、客服挂件（`css.v2ai.top`）在国内直连时会一直挂起，导致登录页空白并误报「页面加载中断」。现已在浏览器内核层拦截这些无关第三方域名（`web.py` 的 `ThirdPartyBlocker`），并增加「`loadFinished` 未按时到达时用 JS 探测 `document.readyState`」兜底、加载失败自动重试两次。
+- **v1.4.2 修复（V2free）**：① 站点把登录页的「记住我」复选框用 `display:none` 藏了起来，不勾选时后台只发短效 Cookie（本面板 `expire_in` 仅 1 小时；旧版 SSPanel 为 1 天），所以隔天就要重新登录。现在登录弹窗加载完成后会用 JS 自动勾选 `#remember_me`（登录请求带 `remember_me=week`），后台按 `rememberMeDuration` 发放登录态（默认约 7 天），并在 `webview-debug.log` 记录 `remember_me auto-checked` 与 `expire_in=...（约 N 天后过期）` 便于核对。② 签到遇到 Cloudflare 人机验证 / 503（返回 HTML 页面而不是 JSON）时，`soxo.js` 识别后返回 `challenge=true`，插件等待 5 秒 / 12 秒重新打开 `/user` 后再试（最多 2 次）；普通 5xx 与「请求过于频繁」在页面内退避重试 3 次，不再直接报「签到接口返回异常（HTTP 503）」。③ 流量文案适配现行页面「主套餐剩余:[VIP2] 85.55GB」（兼容旧版「剩余流量 xx GB」）。
 
 **已知差异**
 
